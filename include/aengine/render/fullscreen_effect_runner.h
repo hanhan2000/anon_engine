@@ -28,7 +28,7 @@ public:
   FullscreenEffectRunner(const FullscreenEffectRunner &) = delete;
   FullscreenEffectRunner &operator=(const FullscreenEffectRunner &) = delete;
 
-  bool create(rhi::RenderDevice &device, const std::string &assetRoot);
+  bool create(rhi::RenderDevice &device);
   void destroy();
   void beginFrame(std::uint32_t frameSlot);
 

@@ -59,6 +59,7 @@ Engine::Engine(EngineConfig config)
   RenderConfig renderConfig;
   renderConfig.backend = this->config.renderBackend;
   renderConfig.vsync = this->config.vsync;
+  renderConfig.antiAliasing = this->config.antiAliasing;
   RenderService &renderService =
       this->addService<RenderService>(this->config.assetRoot, renderConfig);
 

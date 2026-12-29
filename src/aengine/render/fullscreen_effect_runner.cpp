@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -343,7 +344,6 @@ public:
 
 struct FullscreenEffectRunner::Impl {
   rhi::RenderDevice *device = nullptr;
-  std::string assetRoot;
   rhi::BufferHandle quadBuffer;
 
   std::unordered_map<std::string, std::unique_ptr<EffectPassGpu>> passCache;
@@ -353,15 +353,22 @@ struct FullscreenEffectRunner::Impl {
   std::size_t paramCursor = 0;
 
   EffectPassGpu *getPassGpu(const FullscreenEffectPassDesc &pass,
-                            RenderTargetFormat format) {
+                            RenderTargetFormat format,
+                            std::optional<BuiltinShader> builtinFragment =
+                                std::nullopt) {
     if (this->device == nullptr)
       return nullptr;
 
-    std::string key =
-        (pass.vertexPath.empty() ? "<builtin>\n" : pass.vertexPath + "\n") +
-        pass.fragmentPath + "\n" +
-        std::to_string(static_cast<int>(toRHITextureFormat(format))) + "\n" +
-        std::to_string(static_cast<int>(pass.blend)) + "\n";
+    std::string key;
+    if (builtinFragment.has_value())
+      key = "<builtin:" +
+            std::to_string(static_cast<int>(builtinFragment.value())) + ">\n";
+    else
+      key =
+          (pass.vertexPath.empty() ? "<builtin>\n" : pass.vertexPath + "\n") +
+          pass.fragmentPath + "\n";
+    key += std::to_string(static_cast<int>(toRHITextureFormat(format))) + "\n" +
+           std::to_string(static_cast<int>(pass.blend)) + "\n";
     for (const EffectInputDesc &input : pass.inputs) {
       key += input.uniform;
       key += "\n";
@@ -373,13 +380,19 @@ struct FullscreenEffectRunner::Impl {
 
     auto gpu = std::make_unique<EffectPassGpu>();
     const bool loaded =
-        pass.vertexPath.empty()
-            ? gpu->shader.loadFullscreenAuto(*this->device, pass.fragmentPath)
-            : gpu->shader.loadAuto(*this->device, pass.vertexPath,
-                                   pass.fragmentPath);
+        builtinFragment.has_value()
+            ? gpu->shader.loadFullscreenAuto(*this->device,
+                                             builtinFragment.value())
+            : pass.vertexPath.empty()
+                  ? gpu->shader.loadFullscreenAuto(*this->device,
+                                                   pass.fragmentPath)
+                  : gpu->shader.loadAuto(*this->device, pass.vertexPath,
+                                         pass.fragmentPath);
+    const std::string label =
+        builtinFragment.has_value() ? "内置 shader" : pass.fragmentPath;
     if (!loaded) {
       std::fprintf(stderr, "FullscreenEffect: shader 加载失败: %s\n",
-                   pass.fragmentPath.c_str());
+                   label.c_str());
       this->passCache.emplace(std::move(key), std::move(gpu));
       return nullptr;
     }
@@ -405,7 +418,7 @@ struct FullscreenEffectRunner::Impl {
     gpu->valid = static_cast<bool>(gpu->pipeline);
     if (!gpu->valid)
       std::fprintf(stderr, "FullscreenEffect: pipeline 创建失败: %s\n",
-                   pass.fragmentPath.c_str());
+                   label.c_str());
 
     EffectPassGpu *result = gpu->valid ? gpu.get() : nullptr;
     this->passCache.emplace(std::move(key), std::move(gpu));
@@ -414,13 +427,12 @@ struct FullscreenEffectRunner::Impl {
 
   EffectPassGpu *getCopyGpu(RenderTargetFormat format) {
     FullscreenEffectPassDesc copyPass;
-    copyPass.fragmentPath = this->assetRoot + "/shaders/post/copy.frag";
     copyPass.inputs.push_back(EffectInputDesc{
         .uniform = "uSource",
         .source = EffectInputSource::Previous,
         .name = {},
     });
-    return this->getPassGpu(copyPass, format);
+    return this->getPassGpu(copyPass, format, BuiltinShader::CopyFragment);
   }
 
   rhi::BufferHandle acquireParamBuffer(std::size_t size) {
@@ -477,7 +489,6 @@ struct FullscreenEffectRunner::Impl {
       this->device->destroyBuffer(this->quadBuffer);
     this->quadBuffer = {};
     this->device = nullptr;
-    this->assetRoot.clear();
     this->activeSlot = 0;
     this->paramCursor = 0;
   }
@@ -489,12 +500,10 @@ FullscreenEffectRunner::~FullscreenEffectRunner() {
   this->destroy();
 }
 
-bool FullscreenEffectRunner::create(rhi::RenderDevice &device,
-                                    const std::string &assetRoot) {
+bool FullscreenEffectRunner::create(rhi::RenderDevice &device) {
   this->destroy();
 
   this->impl->device = &device;
-  this->impl->assetRoot = assetRoot;
 
   const float vertices[] = {
       -1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f,

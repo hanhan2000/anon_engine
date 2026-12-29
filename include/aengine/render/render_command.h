@@ -1,5 +1,6 @@
 #pragma once
 
+#include "aengine/render/anti_aliasing_method.h"
 #include "aengine/render/render_frame.h"
 #include "aengine/render/render_pipeline.h"
 #include "aengine/render/render_resource_types.h"
@@ -7,6 +8,7 @@
 #include "aengine/render/view_renderer.h"
 #include "aengine/rhi/types.h"
 
+#include <string>
 #include <variant>
 
 namespace aengine::render {
@@ -56,6 +58,12 @@ struct RegisterRenderPipelineCommand {
   RenderPipelineFactory factory;
 };
 
+struct RegisterAntiAliasingMethodCommand {
+  std::string name;
+  AntiAliasingMethodDesc desc;
+  AntiAliasingMethodFactory factory;
+};
+
 struct SetRenderPipelineCommand {
   RenderPipelineId pipeline;
 };
@@ -79,6 +87,7 @@ using RenderCommand = std::variant<
     DestroyMaterialCommand,
     RegisterViewRendererCommand,
     RegisterRenderPipelineCommand,
+    RegisterAntiAliasingMethodCommand,
     SetRenderPipelineCommand,
     RenderFrameCommand,
     ResizeSwapChainCommand>;

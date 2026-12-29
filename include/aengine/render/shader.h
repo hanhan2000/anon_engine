@@ -1,5 +1,6 @@
 #pragma once
 
+#include "aengine/render/builtin_shader.h"
 #include "aengine/render/shader_layout.h"
 #include "aengine/rhi/reflection.h"
 #include "aengine/rhi/types.h"
@@ -7,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -33,8 +35,8 @@ private:
                               const rhi::RenderDeviceCaps &caps,
                               ShaderLayout &out);
   bool createFromSources(rhi::RenderDevice &device,
-                         const std::string &vertexSource,
-                         const std::string &fragmentSource,
+                         std::string_view vertexSource,
+                         std::string_view fragmentSource,
                          const ShaderLayout *layout);
 
 public:
@@ -46,13 +48,22 @@ public:
 
   bool load(rhi::RenderDevice &device, const std::string &vertexPath,
             const std::string &fragmentPath, const ShaderLayout &layout);
+  bool load(rhi::RenderDevice &device, BuiltinShader vertex,
+            BuiltinShader fragment, const ShaderLayout &layout);
+  bool load(rhi::RenderDevice &device, BuiltinShader vertex,
+            const std::string &fragmentPath, const ShaderLayout &layout);
   bool loadFullscreen(rhi::RenderDevice &device,
                       const std::string &fragmentPath,
                       const ShaderLayout &layout);
+  bool loadFullscreen(rhi::RenderDevice &device, BuiltinShader fragment,
+                      const ShaderLayout &layout);
   bool loadAuto(rhi::RenderDevice &device, const std::string &vertexPath,
                 const std::string &fragmentPath);
+  bool loadAuto(rhi::RenderDevice &device, BuiltinShader vertex,
+                BuiltinShader fragment);
   bool loadFullscreenAuto(rhi::RenderDevice &device,
                           const std::string &fragmentPath);
+  bool loadFullscreenAuto(rhi::RenderDevice &device, BuiltinShader fragment);
 
   void destroy();
 

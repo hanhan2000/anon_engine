@@ -47,6 +47,9 @@ public:
   virtual void transitionTexture(TextureHandle texture,
                                  ResourceState before,
                                  ResourceState after) = 0;
+
+  virtual void resolveRenderTarget(RenderTargetHandle source,
+                                   RenderTargetHandle destination) = 0;
 };
 
 } // namespace aengine::rhi

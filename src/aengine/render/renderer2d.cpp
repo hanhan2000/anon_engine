@@ -13,6 +13,20 @@
 
 namespace aengine::render {
 
+namespace {
+
+rhi::PipelineHandle findPipelineVariant(
+    const std::unordered_map<std::uint32_t, rhi::PipelineHandle> &pipelines,
+    std::uint32_t samples) {
+  const auto found = pipelines.find(samples);
+  if (found != pipelines.end())
+    return found->second;
+  const auto base = pipelines.find(1);
+  return base != pipelines.end() ? base->second : rhi::PipelineHandle{};
+}
+
+} // namespace
+
 CanvasRenderContext makeCanvasRenderContext(const View2D &view,
                                             const PixelRect &destination,
                                             bool pixelSnap,
@@ -36,10 +50,7 @@ CanvasRenderContext makeCanvasRenderContext(const View2D &view,
   return context;
 }
 
-bool Renderer2D::create(rhi::RenderDevice &device,
-                        const std::string &vertexPath,
-                        const std::string &fragmentPath,
-                        const std::string &silhouetteFragmentPath) {
+bool Renderer2D::create(rhi::RenderDevice &device) {
   this->destroy();
   this->device = &device;
 
@@ -54,8 +65,10 @@ bool Renderer2D::create(rhi::RenderDevice &device,
       .offset = 0,
       .size = 128,
   };
-  if (!this->shader.load(device, vertexPath, fragmentPath, layout) ||
-      !this->silhouetteShader.load(device, vertexPath, silhouetteFragmentPath,
+  if (!this->shader.load(device, BuiltinShader::ComponentVertex,
+                         BuiltinShader::ComponentFragment, layout) ||
+      !this->silhouetteShader.load(device, BuiltinShader::ComponentVertex,
+                                   BuiltinShader::ComponentSilhouetteFragment,
                                    layout)) {
     this->destroy();
     return false;
@@ -81,25 +94,37 @@ bool Renderer2D::create(rhi::RenderDevice &device,
   pipelineDesc.target.colorFormat = rhi::TextureFormat::RGBA8;
   pipelineDesc.target.hasDepth = false;
 
-  pipelineDesc.blend = rhi::BlendMode::Alpha;
-  pipelineDesc.shader = this->shader.getHandle();
-  pipelineDesc.layout = this->shader.getLayout();
-  this->alphaPipeline = device.createPipeline(pipelineDesc);
+  const std::uint32_t maxSamples =
+      std::max<std::uint32_t>(1, device.getCaps().maxSamples);
+  for (std::uint32_t samples = 1; samples <= maxSamples; samples *= 2) {
+    pipelineDesc.target.sampleCount = samples;
+    BuiltinPipelines pipelines;
 
-  pipelineDesc.blend = rhi::BlendMode::PremultipliedAlpha;
-  pipelineDesc.shader = this->shader.getHandle();
-  pipelineDesc.layout = this->shader.getLayout();
-  this->premultipliedPipeline = device.createPipeline(pipelineDesc);
+    pipelineDesc.blend = rhi::BlendMode::Alpha;
+    pipelineDesc.shader = this->shader.getHandle();
+    pipelineDesc.layout = this->shader.getLayout();
+    pipelines.alpha = device.createPipeline(pipelineDesc);
 
-  pipelineDesc.blend = rhi::BlendMode::Alpha;
-  pipelineDesc.shader = this->silhouetteShader.getHandle();
-  pipelineDesc.layout = this->silhouetteShader.getLayout();
-  this->silhouettePipeline = device.createPipeline(pipelineDesc);
+    pipelineDesc.blend = rhi::BlendMode::PremultipliedAlpha;
+    pipelines.premultiplied = device.createPipeline(pipelineDesc);
 
-  pipelineDesc.shader = this->shader.getHandle();
-  pipelineDesc.layout = this->shader.getLayout();
-  pipelineDesc.blend = rhi::BlendMode::Additive;
-  this->additivePipeline = device.createPipeline(pipelineDesc);
+    pipelineDesc.blend = rhi::BlendMode::Additive;
+    pipelines.additive = device.createPipeline(pipelineDesc);
+
+    pipelineDesc.blend = rhi::BlendMode::Alpha;
+    pipelineDesc.shader = this->silhouetteShader.getHandle();
+    pipelineDesc.layout = this->silhouetteShader.getLayout();
+    pipelines.silhouette = device.createPipeline(pipelineDesc);
+
+    this->builtinPipelines.emplace(samples, pipelines);
+    if (!pipelines.alpha || !pipelines.premultiplied ||
+        !pipelines.additive || !pipelines.silhouette) {
+      this->destroy();
+      return false;
+    }
+    if (samples > maxSamples / 2)
+      break;
+  }
 
   rhi::BufferDesc vertexDesc;
   vertexDesc.size = MAX_VERTICES * sizeof(GpuVertex2D);
@@ -129,9 +154,8 @@ bool Renderer2D::create(rhi::RenderDevice &device,
   samplerDesc.wrapV = rhi::WrapMode::ClampToEdge;
   this->whiteSampler = device.createSampler(samplerDesc);
 
-  if (!this->alphaPipeline || !this->premultipliedPipeline ||
-      !this->additivePipeline ||
-      !this->silhouettePipeline || !this->whiteTexture || !this->whiteSampler) {
+  if (this->builtinPipelines.empty() || !this->whiteTexture ||
+      !this->whiteSampler) {
     this->destroy();
     return false;
   }
@@ -148,14 +172,16 @@ bool Renderer2D::create(rhi::RenderDevice &device,
 
 void Renderer2D::destroy() {
   if (this->device != nullptr) {
-    if (this->alphaPipeline)
-      this->device->destroyPipeline(this->alphaPipeline);
-    if (this->premultipliedPipeline)
-      this->device->destroyPipeline(this->premultipliedPipeline);
-    if (this->additivePipeline)
-      this->device->destroyPipeline(this->additivePipeline);
-    if (this->silhouettePipeline)
-      this->device->destroyPipeline(this->silhouettePipeline);
+    for (auto &entry : this->builtinPipelines) {
+      if (entry.second.alpha)
+        this->device->destroyPipeline(entry.second.alpha);
+      if (entry.second.premultiplied)
+        this->device->destroyPipeline(entry.second.premultiplied);
+      if (entry.second.additive)
+        this->device->destroyPipeline(entry.second.additive);
+      if (entry.second.silhouette)
+        this->device->destroyPipeline(entry.second.silhouette);
+    }
     for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
       if (this->vertexBuffers[i])
         this->device->destroyBuffer(this->vertexBuffers[i]);
@@ -174,10 +200,10 @@ void Renderer2D::destroy() {
     if (material == nullptr)
       continue;
     if (this->device != nullptr) {
-      if (material->alphaPipeline)
-        this->device->destroyPipeline(material->alphaPipeline);
-      if (material->additivePipeline)
-        this->device->destroyPipeline(material->additivePipeline);
+      for (auto &entry : material->alphaPipelines)
+        this->device->destroyPipeline(entry.second);
+      for (auto &entry : material->additivePipelines)
+        this->device->destroyPipeline(entry.second);
     }
     material->shader.destroy();
   }
@@ -186,10 +212,7 @@ void Renderer2D::destroy() {
   this->shader.destroy();
   this->silhouetteShader.destroy();
   this->device = nullptr;
-  this->alphaPipeline = {};
-  this->premultipliedPipeline = {};
-  this->additivePipeline = {};
-  this->silhouettePipeline = {};
+  this->builtinPipelines.clear();
   this->whiteTexture = {};
   this->whiteSampler = {};
   this->vertices.clear();
@@ -199,21 +222,28 @@ void Renderer2D::destroy() {
 
 Renderer2D::CustomPipelineBinding Renderer2D::getCustomMaterialPipeline(
     const std::string &vertexPath, const std::string &fragmentPath,
-    BlendMode blendMode) {
-  if (this->device == nullptr || vertexPath.empty() || fragmentPath.empty())
+    BlendMode blendMode, std::uint32_t targetSamples) {
+  if (this->device == nullptr || fragmentPath.empty())
     return {};
 
   const std::string key =
-      vertexPath + "\n" + fragmentPath + "\n" +
+      (vertexPath.empty() ? std::string("<builtin>") : vertexPath) + "\n" +
+      fragmentPath + "\n" +
       (blendMode == BlendMode::Additive ? "1" : "0");
   const auto found = this->customMaterials.find(key);
   if (found != this->customMaterials.end()) {
     if (!found->second->valid)
       return {};
+    const auto &pipelines =
+        blendMode == BlendMode::Additive
+            ? found->second->additivePipelines
+            : found->second->alphaPipelines;
+    const rhi::PipelineHandle pipeline =
+        findPipelineVariant(pipelines, targetSamples);
+    if (!pipeline)
+      return {};
     return CustomPipelineBinding{
-        .pipeline = blendMode == BlendMode::Additive
-                        ? found->second->additivePipeline
-                        : found->second->alphaPipeline,
+        .pipeline = pipeline,
         .setLayout = found->second->shader.getDescriptorSetLayout(0),
     };
   }
@@ -230,7 +260,13 @@ Renderer2D::CustomPipelineBinding Renderer2D::getCustomMaterialPipeline(
       .offset = 0,
       .size = 128,
   };
-  if (!material->shader.load(*this->device, vertexPath, fragmentPath, layout)) {
+  const bool loaded =
+      vertexPath.empty()
+          ? material->shader.load(*this->device, BuiltinShader::CanvasVertex,
+                                  fragmentPath, layout)
+          : material->shader.load(*this->device, vertexPath, fragmentPath,
+                                  layout);
+  if (!loaded) {
     this->customMaterials.emplace(key, std::move(material));
     return {};
   }
@@ -257,15 +293,32 @@ Renderer2D::CustomPipelineBinding Renderer2D::getCustomMaterialPipeline(
   pipelineDesc.shader = material->shader.getHandle();
   pipelineDesc.layout = material->shader.getLayout();
 
-  pipelineDesc.blend = rhi::BlendMode::Alpha;
-  material->alphaPipeline = this->device->createPipeline(pipelineDesc);
-  pipelineDesc.blend = rhi::BlendMode::Additive;
-  material->additivePipeline = this->device->createPipeline(pipelineDesc);
-  material->valid = material->alphaPipeline && material->additivePipeline;
+  const std::uint32_t maxSamples =
+      std::max<std::uint32_t>(1, this->device->getCaps().maxSamples);
+  for (std::uint32_t samples = 1; samples <= maxSamples; samples *= 2) {
+    pipelineDesc.target.sampleCount = samples;
+    pipelineDesc.blend = rhi::BlendMode::Alpha;
+    const rhi::PipelineHandle alpha =
+        this->device->createPipeline(pipelineDesc);
+    if (alpha)
+      material->alphaPipelines.emplace(samples, alpha);
+    pipelineDesc.blend = rhi::BlendMode::Additive;
+    const rhi::PipelineHandle additive =
+        this->device->createPipeline(pipelineDesc);
+    if (additive)
+      material->additivePipelines.emplace(samples, additive);
+    if (samples > maxSamples / 2)
+      break;
+  }
+  material->valid = material->alphaPipelines.contains(1) &&
+                    material->additivePipelines.contains(1);
 
+  const auto &pipelines =
+      blendMode == BlendMode::Additive ? material->additivePipelines
+                                       : material->alphaPipelines;
   const rhi::PipelineHandle result =
-      blendMode == BlendMode::Additive ? material->additivePipeline
-                                       : material->alphaPipeline;
+      material->valid ? findPipelineVariant(pipelines, targetSamples)
+                      : rhi::PipelineHandle{};
   const rhi::DescriptorSetLayoutHandle setLayout =
       material->shader.getDescriptorSetLayout(0);
   this->customMaterials.emplace(key, std::move(material));
@@ -283,7 +336,8 @@ void Renderer2D::flushBatchChunk(rhi::CommandList &commandList,
                                  rhi::BufferHandle vertexBuffer,
                                  rhi::BufferHandle indexBuffer,
                                  BlendMode blendMode, int targetWidth,
-                                 int targetHeight) {
+                                 int targetHeight,
+                                 std::uint32_t targetSamples) {
   if (this->vertices.empty() || !vertexBuffer || !indexBuffer)
     return;
 
@@ -295,15 +349,27 @@ void Renderer2D::flushBatchChunk(rhi::CommandList &commandList,
   commandList.bindVertexBuffer(0, vertexBuffer);
   commandList.bindIndexBuffer(indexBuffer);
 
+  const BuiltinPipelines *builtins = nullptr;
+  const auto pipelineFound = this->builtinPipelines.find(targetSamples);
+  if (pipelineFound != this->builtinPipelines.end()) {
+    builtins = &pipelineFound->second;
+  } else {
+    const auto base = this->builtinPipelines.find(1);
+    if (base != this->builtinPipelines.end())
+      builtins = &base->second;
+  }
+
   for (const Batch2D &batch : this->batches) {
     if (batch.customPipeline)
       commandList.bindPipeline(batch.customPipeline);
+    else if (builtins == nullptr)
+      continue;
     else if (batch.silhouette)
-      commandList.bindPipeline(this->silhouettePipeline);
+      commandList.bindPipeline(builtins->silhouette);
     else if (blendMode == BlendMode::Additive)
-      commandList.bindPipeline(this->additivePipeline);
+      commandList.bindPipeline(builtins->additive);
     else
-      commandList.bindPipeline(this->alphaPipeline);
+      commandList.bindPipeline(builtins->alpha);
 
     if (batch.clip.enabled) {
       commandList.enableScissor(batch.clip.x, batch.clip.y, batch.clip.width,
@@ -343,7 +409,8 @@ void Renderer2D::recordDisplayList(rhi::CommandList &commandList,
                                    const CanvasDisplayList &list,
                                    const CanvasRenderContext &context,
                                    int targetWidth, int targetHeight,
-                                   std::uint32_t frameSlot) {
+                                   std::uint32_t frameSlot,
+                                   std::uint32_t targetSamples) {
   if (list.commands.empty())
     return;
 
@@ -423,7 +490,8 @@ void Renderer2D::recordDisplayList(rhi::CommandList &commandList,
           this->indices.size() + command->indexCount > MAX_INDICES) {
         this->flushBatchChunk(commandList, descriptorSets, vertexBuffer,
                               indexBuffer,
-                              first.blend, targetWidth, targetHeight);
+                              first.blend, targetWidth, targetHeight,
+                              targetSamples);
         this->resetBatchState();
       }
 
@@ -443,7 +511,7 @@ void Renderer2D::recordDisplayList(rhi::CommandList &commandList,
           !command->materialFragmentPath.empty()) {
         customBinding = this->getCustomMaterialPipeline(
             command->materialVertexPath, command->materialFragmentPath,
-            command->blend);
+            command->blend, targetSamples);
         if (customBinding.pipeline)
           materialParams = command->materialParams;
       }
@@ -511,7 +579,7 @@ void Renderer2D::recordDisplayList(rhi::CommandList &commandList,
 
     this->flushBatchChunk(commandList, descriptorSets, vertexBuffer,
                           indexBuffer, first.blend,
-                          targetWidth, targetHeight);
+                          targetWidth, targetHeight, targetSamples);
     this->resetBatchState();
 
     segmentBegin = segmentEnd;
@@ -552,10 +620,13 @@ void Renderer2D::recordTargetRegion(rhi::CommandList &commandList,
   commandList.updateBuffer(vertexBuffer, 0, vertices, sizeof(vertices));
   commandList.updateBuffer(indexBuffer, 0, indices, sizeof(indices));
 
+  const auto basePipelines = this->builtinPipelines.find(1);
+  if (basePipelines == this->builtinPipelines.end())
+    return;
   const rhi::PipelineHandle pipeline =
       blendMode == rhi::BlendMode::PremultipliedAlpha
-          ? this->premultipliedPipeline
-          : this->alphaPipeline;
+          ? basePipelines->second.premultiplied
+          : basePipelines->second.alpha;
   commandList.bindPipeline(pipeline);
 
   rhi::DescriptorSetDesc setDesc;

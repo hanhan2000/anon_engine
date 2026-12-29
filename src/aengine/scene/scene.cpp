@@ -106,6 +106,7 @@ void Scene::extractFrame(RenderFramePacket &packet) const {
     viewPacket.view2D = renderView;
     viewPacket.view3D = view.view3D;
     viewPacket.zoom = renderZoom;
+    viewPacket.antiAliasing = view.antiAliasing;
     viewPacket.data = view.data;
 
     for (const RenderGroup &group : view.groups) {

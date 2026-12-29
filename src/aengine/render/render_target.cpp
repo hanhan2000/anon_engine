@@ -26,6 +26,7 @@ bool RenderTarget::create(rhi::RenderDevice &device,
   desc.hasColor = config.color;
   desc.hasDepth = config.depth;
   desc.depthSampled = config.depthSampled;
+  desc.sampleCount = config.samples == 0 ? 1 : config.samples;
 
   this->handle = device.createRenderTarget(desc);
   if (!this->handle) {
@@ -56,6 +57,7 @@ bool RenderTarget::create(rhi::RenderDevice &device,
 
   this->width = config.width;
   this->height = config.height;
+  this->sampleCount = desc.sampleCount;
   return true;
 }
 
@@ -75,6 +77,7 @@ void RenderTarget::destroy() {
   this->sampler = {};
   this->width = 0;
   this->height = 0;
+  this->sampleCount = 1;
 }
 
 RenderTargetRef getRenderTargetRef(rhi::RenderDevice &device,

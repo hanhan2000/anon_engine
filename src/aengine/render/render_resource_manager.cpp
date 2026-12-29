@@ -5,6 +5,7 @@
 #include "aengine/rhi/command_list.h"
 #include "aengine/rhi/device.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <utility>
 
@@ -215,6 +216,8 @@ void RenderResourceManager::destroyMaterial(GpuMaterial &material) {
   if (this->device != nullptr) {
     if (material.pipeline)
       this->device->destroyPipeline(material.pipeline);
+    for (auto &entry : material.pipelines)
+      this->device->destroyPipeline(entry.second);
     if (material.uniformBuffer)
       this->device->destroyBuffer(material.uniformBuffer);
     if (material.sampler)
@@ -223,6 +226,7 @@ void RenderResourceManager::destroyMaterial(GpuMaterial &material) {
 
   material.shader.destroy();
   material.pipeline = {};
+  material.pipelines.clear();
   material.uniformBuffer = {};
   material.sampler = {};
   material.valid = false;
@@ -284,7 +288,19 @@ void RenderResourceManager::createMaterial(MaterialResourceId id,
   pipelineDesc.target.colorFormat = rhi::TextureFormat::RGBA16F;
   pipelineDesc.target.hasDepth = true;
   pipelineDesc.target.depthFormat = rhi::TextureFormat::Depth24;
-  material->pipeline = this->device->createPipeline(pipelineDesc);
+  const std::uint32_t maxSamples = std::max<std::uint32_t>(
+      1, this->device->getCaps().maxSamples);
+  for (std::uint32_t samples = 1; samples <= maxSamples; samples *= 2) {
+    pipelineDesc.target.sampleCount = samples;
+    const rhi::PipelineHandle handle =
+        this->device->createPipeline(pipelineDesc);
+    if (samples == 1)
+      material->pipeline = handle;
+    else if (handle)
+      material->pipelines.emplace(samples, handle);
+    if (samples > maxSamples / 2)
+      break;
+  }
 
   if (!material->uniformBuffer || !material->sampler || !material->pipeline) {
     this->destroyMaterial(*material);

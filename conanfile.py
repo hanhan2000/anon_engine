@@ -26,7 +26,7 @@ class anon_engineRecipe(ConanFile):
         "miniaudio/*:header_only": True,
     }
 
-    exports_sources = "CMakeLists.txt", "include/*", "src/*"
+    exports_sources = "CMakeLists.txt", "include/*", "src/*", "shaders/*", "cmake/*"
 
     def layout(self):
         cmake_layout(self)

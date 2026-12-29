@@ -4,8 +4,6 @@
 #include "aengine/render/shader.h"
 #include "aengine/rhi/types.h"
 
-#include <string>
-
 namespace aengine::rhi {
 class RenderDevice;
 class CommandList;
@@ -30,7 +28,7 @@ public:
   BlurPass(const BlurPass &) = delete;
   BlurPass &operator=(const BlurPass &) = delete;
 
-  bool create(rhi::RenderDevice &device, const std::string &assetRoot);
+  bool create(rhi::RenderDevice &device);
   bool create(RenderFeatureInit &init);
   void destroy();
 

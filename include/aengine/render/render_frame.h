@@ -2,6 +2,7 @@
 
 #include "aengine/math/mat4.h"
 #include "aengine/math/vec.h"
+#include "aengine/render/anti_aliasing.h"
 #include "aengine/render/canvas_display_list.h"
 #include "aengine/render/camera_effect.h"
 #include "aengine/render/fullscreen_effect.h"
@@ -14,6 +15,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace aengine::render {
@@ -67,6 +69,8 @@ struct WorldView {
   View2D view2D;
   View3D view3D;
   ViewZoom zoom;
+  // 为空时继承 RenderConfig 的项目默认值；显式设置后覆盖。
+  std::optional<AntiAliasingConfig> antiAliasing;
   CameraEffectStack cameraEffects;
   std::shared_ptr<const RenderExtensionData> data;
   std::vector<RenderGroup> groups;
@@ -112,6 +116,7 @@ struct ViewPacket {
   View2D view2D;
   View3D view3D;
   ViewZoom zoom;
+  std::optional<AntiAliasingConfig> antiAliasing;
   std::shared_ptr<const RenderExtensionData> data;
   std::vector<RenderGroupPacket> groups;
 };

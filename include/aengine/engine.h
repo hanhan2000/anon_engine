@@ -29,6 +29,7 @@ struct EngineConfig {
   float fixedUpdateDelta = 1.0f / 60.0f;
   rhi::Backend renderBackend = rhi::Backend::OpenGL;
   bool vsync = true;
+  render::AntiAliasingConfig antiAliasing;
 
   audio::AudioBackendFactory audioBackendFactory;
 };

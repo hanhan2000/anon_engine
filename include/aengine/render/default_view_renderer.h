@@ -5,6 +5,7 @@
 #include "aengine/render/layer_composite_pass.h"
 #include "aengine/render/screen_distortion_pass.h"
 #include "aengine/render/view_renderer.h"
+#include "aengine/render/anti_aliasing_pipeline.h"
 
 #include <cstddef>
 #include <memory>
@@ -24,6 +25,7 @@ private:
   BlurPass blurPass;
   ScreenDistortionPass screenDistortionPass;
   LayerCompositePass layerCompositePass;
+  AntiAliasingPipeline antiAliasing;
   std::vector<FeatureEntry> features;
 
   void applyFeatures(RenderFeatureStage stage, RenderViewContext &context,

@@ -6,8 +6,7 @@
 
 namespace aengine::render {
 
-bool LayerCompositePass::create(rhi::RenderDevice &device,
-                                const std::string &assetRoot) {
+bool LayerCompositePass::create(rhi::RenderDevice &device) {
   this->destroy();
   this->device = &device;
 
@@ -19,7 +18,7 @@ bool LayerCompositePass::create(rhi::RenderDevice &device,
                         rhi::ShaderStageMask::Fragment),
   }});
   if (!this->shader.loadFullscreen(
-          device, assetRoot + "/shaders/post/layer_composite.frag", layout)) {
+          device, BuiltinShader::LayerCompositeFragment, layout)) {
     this->destroy();
     return false;
   }

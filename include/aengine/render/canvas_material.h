@@ -11,6 +11,7 @@ class AssetManager;
 namespace aengine::render {
 
 struct CanvasMaterialDesc {
+  // 为空时使用引擎内置的 canvas 顶点 shader。
   std::string vertexPath;
   std::string fragmentPath;
 };

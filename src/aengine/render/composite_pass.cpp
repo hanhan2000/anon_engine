@@ -21,8 +21,7 @@ struct CompositePushConstants {
 
 } // namespace
 
-bool CompositePass::create(rhi::RenderDevice &device,
-                           const std::string &assetRoot) {
+bool CompositePass::create(rhi::RenderDevice &device) {
   this->destroy();
   this->device = &device;
 
@@ -41,8 +40,8 @@ bool CompositePass::create(rhi::RenderDevice &device,
       .offset = 0,
       .size = 128,
   };
-  if (!this->shader.load(device, assetRoot + "/shaders/composite.vert",
-                         assetRoot + "/shaders/composite.frag", layout)) {
+  if (!this->shader.load(device, BuiltinShader::CompositeVertex,
+                         BuiltinShader::CompositeFragment, layout)) {
     this->destroy();
     return false;
   }

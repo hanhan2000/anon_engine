@@ -10,22 +10,6 @@
 
 namespace aengine::render {
 
-namespace {
-
-constexpr const char *FULLSCREEN_VERTEX_SOURCE = R"GLSL(#version 330 core
-
-layout(location = 0) in vec2 aPosition;
-
-out vec2 vUV;
-
-void main() {
-  vUV = aPosition * 0.5 + 0.5;
-  gl_Position = vec4(aPosition, 0.0, 1.0);
-}
-)GLSL";
-
-}
-
 bool Shader::readFile(const std::string &path, std::string &out) {
   std::ifstream file(path);
   if (!file.is_open()) {
@@ -86,11 +70,17 @@ bool Shader::buildAutoLayout(const rhi::ShaderReflection &reflection,
 }
 
 bool Shader::createFromSources(rhi::RenderDevice &device,
-                               const std::string &vertexSource,
-                               const std::string &fragmentSource,
+                               std::string_view vertexSource,
+                               std::string_view fragmentSource,
                                const ShaderLayout *layout) {
   this->destroy();
   this->device = &device;
+
+  if (vertexSource.empty() || fragmentSource.empty()) {
+    std::fprintf(stderr, "Shader: shader 源为空\n");
+    this->destroy();
+    return false;
+  }
 
   auto compiler = createShaderCompiler();
   if (compiler == nullptr) {
@@ -98,7 +88,9 @@ bool Shader::createFromSources(rhi::RenderDevice &device,
     return false;
   }
 
-  ShaderSource source{vertexSource, fragmentSource};
+  ShaderSource source;
+  source.vertex.assign(vertexSource);
+  source.fragment.assign(fragmentSource);
   std::vector<rhi::ShaderStageDesc> stages;
   if (!compiler->compile(device.getBackend(), source, layout, stages)) {
     this->destroy();
@@ -179,6 +171,23 @@ bool Shader::load(rhi::RenderDevice &device, const std::string &vertexPath,
   return this->createFromSources(device, vertexSource, fragmentSource, &layout);
 }
 
+bool Shader::load(rhi::RenderDevice &device, BuiltinShader vertex,
+                  BuiltinShader fragment, const ShaderLayout &layout) {
+  return this->createFromSources(device, builtinShaderSource(vertex),
+                                 builtinShaderSource(fragment), &layout);
+}
+
+bool Shader::load(rhi::RenderDevice &device, BuiltinShader vertex,
+                  const std::string &fragmentPath,
+                  const ShaderLayout &layout) {
+  std::string fragmentSource;
+  if (!Shader::readFile(fragmentPath, fragmentSource))
+    return false;
+
+  return this->createFromSources(device, builtinShaderSource(vertex),
+                                 fragmentSource, &layout);
+}
+
 bool Shader::loadFullscreen(rhi::RenderDevice &device,
                             const std::string &fragmentPath,
                             const ShaderLayout &layout) {
@@ -186,8 +195,19 @@ bool Shader::loadFullscreen(rhi::RenderDevice &device,
   if (!Shader::readFile(fragmentPath, fragmentSource))
     return false;
 
-  return this->createFromSources(device, FULLSCREEN_VERTEX_SOURCE,
+  return this->createFromSources(device,
+                                 builtinShaderSource(
+                                     BuiltinShader::FullscreenVertex),
                                  fragmentSource, &layout);
+}
+
+bool Shader::loadFullscreen(rhi::RenderDevice &device,
+                            BuiltinShader fragment,
+                            const ShaderLayout &layout) {
+  return this->createFromSources(device,
+                                 builtinShaderSource(
+                                     BuiltinShader::FullscreenVertex),
+                                 builtinShaderSource(fragment), &layout);
 }
 
 bool Shader::loadAuto(rhi::RenderDevice &device,
@@ -205,14 +225,30 @@ bool Shader::loadAuto(rhi::RenderDevice &device,
                                  nullptr);
 }
 
+bool Shader::loadAuto(rhi::RenderDevice &device, BuiltinShader vertex,
+                      BuiltinShader fragment) {
+  return this->createFromSources(device, builtinShaderSource(vertex),
+                                 builtinShaderSource(fragment), nullptr);
+}
+
 bool Shader::loadFullscreenAuto(rhi::RenderDevice &device,
                                 const std::string &fragmentPath) {
   std::string fragmentSource;
   if (!Shader::readFile(fragmentPath, fragmentSource))
     return false;
 
-  return this->createFromSources(device, FULLSCREEN_VERTEX_SOURCE,
+  return this->createFromSources(device,
+                                 builtinShaderSource(
+                                     BuiltinShader::FullscreenVertex),
                                  fragmentSource, nullptr);
+}
+
+bool Shader::loadFullscreenAuto(rhi::RenderDevice &device,
+                                BuiltinShader fragment) {
+  return this->createFromSources(device,
+                                 builtinShaderSource(
+                                     BuiltinShader::FullscreenVertex),
+                                 builtinShaderSource(fragment), nullptr);
 }
 
 void Shader::destroy() {

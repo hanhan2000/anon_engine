@@ -38,6 +38,7 @@ struct CanvasDrawCommand {
   bool clipEnabled = false;
   ClipRect clip;
 
+  // 为空时使用引擎内置的 canvas 顶点 shader。
   std::string materialVertexPath;
   std::string materialFragmentPath;
   std::array<float, 4> materialParams{};

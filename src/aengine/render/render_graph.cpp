@@ -282,7 +282,7 @@ void RenderGraph::allocateTransientTargets() {
         if (a.width == b.width && a.height == b.height &&
             a.format == b.format && a.color == b.color &&
             a.depth == b.depth && a.depthSampled == b.depthSampled &&
-            a.linear == b.linear)
+            a.linear == b.linear && a.samples == b.samples)
           return i;
       }
       return INVALID_INDEX;
@@ -302,6 +302,7 @@ void RenderGraph::allocateTransientTargets() {
     config.depth = resource.desc.depth;
     config.depthSampled = resource.desc.depthSampled;
     config.linear = resource.desc.linear;
+    config.samples = resource.desc.samples;
 
     RenderTarget *target =
         this->pool != nullptr

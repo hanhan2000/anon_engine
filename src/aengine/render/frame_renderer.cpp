@@ -1,5 +1,6 @@
 #include "aengine/render/frame_renderer.h"
 
+#include "aengine/render/anti_aliasing_builtin.h"
 #include "aengine/render/default_pipeline.h"
 #include "aengine/render/default_view_renderer.h"
 #include "aengine/render/render_frame.h"
@@ -18,22 +19,20 @@ bool FrameRenderer::create(rhi::RenderDevice &device,
   this->destroy();
   this->device = &device;
   this->assetRoot = assetRoot;
+  registerBuiltinAntiAliasingMethods(this->antiAliasing);
 
   for (DescriptorSetArena &arena : this->descriptorSets)
     arena.initialize(device);
 
-  if (!this->renderer2D.create(device, assetRoot + "/shaders/component.vert",
-                               assetRoot + "/shaders/component.frag",
-                               assetRoot +
-                                   "/shaders/component_silhouette.frag") ||
-      !this->renderer3D.create(device, assetRoot) ||
-      !this->fullscreenEffects.create(device, assetRoot)) {
+  if (!this->renderer2D.create(device) ||
+      !this->renderer3D.create(device) ||
+      !this->fullscreenEffects.create(device)) {
     this->destroy();
     return false;
   }
 
   auto viewRenderer = std::make_unique<DefaultViewRenderer>();
-  ViewRendererInit viewRendererInit{device, assetRoot};
+  ViewRendererInit viewRendererInit{device, assetRoot, this->antiAliasing};
   if (!viewRenderer->create(viewRendererInit)) {
     viewRenderer->destroy();
     this->destroy();
@@ -78,11 +77,25 @@ void FrameRenderer::destroy() {
   this->defaultPipeline.reset();
 
   this->viewRenderers.destroyAll();
+  this->antiAliasing.clear();
   this->fullscreenEffects.destroy();
   this->renderer3D.destroy();
   this->renderer2D.destroy();
   this->device = nullptr;
   this->assetRoot.clear();
+}
+
+void FrameRenderer::registerAntiAliasingMethod(
+    std::string name, AntiAliasingMethodDesc desc,
+    AntiAliasingMethodFactory factory) {
+  if (this->device == nullptr || name.empty() || !factory)
+    return;
+
+  const std::string label = name;
+  if (this->antiAliasing.add(std::move(name), desc, std::move(factory)))
+    return;
+
+  std::fprintf(stderr, "AntiAliasing: 方法注册失败: %s\n", label.c_str());
 }
 
 void FrameRenderer::registerViewRenderer(ViewRendererId id,
@@ -97,7 +110,7 @@ void FrameRenderer::registerViewRenderer(ViewRendererId id,
     return;
   }
 
-  ViewRendererInit init{*this->device, this->assetRoot};
+  ViewRendererInit init{*this->device, this->assetRoot, this->antiAliasing};
   if (!renderer->create(init)) {
     renderer->destroy();
     std::fprintf(stderr, "ViewRenderer 初始化失败: %s\n", name.c_str());

@@ -142,6 +142,19 @@ RenderPipelineId RenderService::registerRenderPipeline(
   return id;
 }
 
+void RenderService::registerAntiAliasingMethod(
+    std::string name, AntiAliasingMethodDesc desc,
+    AntiAliasingMethodFactory factory) {
+  if (this->renderThread == nullptr || name.empty() || !factory)
+    return;
+
+  this->renderThread->post(RegisterAntiAliasingMethodCommand{
+      .name = std::move(name),
+      .desc = std::move(desc),
+      .factory = std::move(factory),
+  });
+}
+
 void RenderService::setRenderPipeline(RenderPipelineId pipeline) {
   if (this->renderThread == nullptr)
     return;
@@ -161,6 +174,11 @@ void RenderService::releaseMaterial(MaterialResourceId resource) {
 void RenderService::submitFrameAndWait(RenderFramePacket packet) {
   if (this->renderThread == nullptr)
     return;
+
+  for (ViewPacket &view : packet.views) {
+    if (!view.antiAliasing.has_value())
+      view.antiAliasing = this->renderConfig.antiAliasing;
+  }
 
   this->renderThread->submitFrameAndWait(std::move(packet));
 }

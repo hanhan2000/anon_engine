@@ -12,7 +12,6 @@
 
 #include <array>
 #include <cstdint>
-#include <string>
 #include <vector>
 
 namespace aengine::rhi {
@@ -78,7 +77,7 @@ private:
   void drawMesh(rhi::CommandList &commandList, const DrawItem &item) const;
 
 public:
-  bool create(rhi::RenderDevice &device, const std::string &assetRoot);
+  bool create(rhi::RenderDevice &device);
   void destroy();
 
   bool prepareFrame(const ViewPacket &view, const RenderGroupPacket &group,

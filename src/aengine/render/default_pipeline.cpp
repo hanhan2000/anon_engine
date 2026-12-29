@@ -2,14 +2,12 @@
 
 #include "aengine/render/render_frame.h"
 #include "aengine/render/render_resource_manager.h"
-#include "aengine/render/render_view.h"
 #include "aengine/render/renderer2d.h"
 #include "aengine/render/renderer3d.h"
 #include "aengine/render/view_raster.h"
 #include "aengine/render/view_renderer.h"
 #include "aengine/render/viewport.h"
 #include "aengine/rhi/command_list.h"
-#include "aengine/rhi/device.h"
 
 #include <cstdio>
 #include <memory>
@@ -37,16 +35,11 @@ public:
                    std::vector<PixelRect> viewPresentRects,
                    Renderer2D &renderer2D,
                    const RenderResourceManager &resourceManager,
-                   std::uint32_t frameSlot, int outputWidth,
-                   int outputHeight)
-      : output(output),
-        presentLayers(std::move(presentLayers)),
-        viewPresentRects(std::move(viewPresentRects)),
-        renderer2D(&renderer2D),
-        resourceManager(&resourceManager),
-        frameSlot(frameSlot),
-        outputWidth(outputWidth),
-        outputHeight(outputHeight) {}
+                   std::uint32_t frameSlot, int outputWidth, int outputHeight)
+      : output(output), presentLayers(std::move(presentLayers)),
+        viewPresentRects(std::move(viewPresentRects)), renderer2D(&renderer2D),
+        resourceManager(&resourceManager), frameSlot(frameSlot),
+        outputWidth(outputWidth), outputHeight(outputHeight) {}
 
   void declare(RenderGraph::PassBuilder &builder) override {
     for (const PresentLayer &layer : this->presentLayers) {
@@ -67,17 +60,16 @@ public:
     passDesc.target = out.handle;
     passDesc.colorLoad = rhi::LoadOp::Clear;
     passDesc.colorStore = rhi::StoreOp::Store;
-    passDesc.colorClear = rhi::ClearColor{
-        framePacket.clearColor.x, framePacket.clearColor.y,
-        framePacket.clearColor.z, 1.0f};
+    passDesc.colorClear =
+        rhi::ClearColor{framePacket.clearColor.x, framePacket.clearColor.y,
+                        framePacket.clearColor.z, 1.0f};
     commandList.beginRenderPass(passDesc);
 
     for (const PresentLayer &layer : this->presentLayers) {
       if (!layer.color || layer.targetWidth <= 0 || layer.targetHeight <= 0)
         continue;
 
-      const RenderTargetRef &source =
-          context.getTarget(layer.color);
+      const RenderTargetRef &source = context.getTarget(layer.color);
       const PixelRect &destination = layer.present.destination;
       const PixelRect &sourceRect = layer.present.source;
       if (destination.width <= 0.0f || destination.height <= 0.0f)
@@ -88,8 +80,7 @@ public:
       const float u0 = sourceRect.x * invWidth;
       const float u1 = (sourceRect.x + sourceRect.width) * invWidth;
       const float v0 = 1.0f - sourceRect.y * invHeight;
-      const float v1 =
-          1.0f - (sourceRect.y + sourceRect.height) * invHeight;
+      const float v1 = 1.0f - (sourceRect.y + sourceRect.height) * invHeight;
 
       this->renderer2D->recordTargetRegion(
           commandList, context.getDescriptorSets(), source, destination, u0, v0,
@@ -97,25 +88,23 @@ public:
           rhi::BlendMode::PremultipliedAlpha);
     }
 
-    const PixelRect outputRect{
-        0.0f, 0.0f, static_cast<float>(this->outputWidth),
-        static_cast<float>(this->outputHeight)};
+    const PixelRect outputRect{0.0f, 0.0f,
+                               static_cast<float>(this->outputWidth),
+                               static_cast<float>(this->outputHeight)};
     for (const CanvasLayerPacket &layer : framePacket.layers) {
       if (!layer.visible || layer.displayList.empty())
         continue;
 
       const PixelRect *layout = nullptr;
-      if (layer.layoutView >= 0 &&
-          static_cast<std::size_t>(layer.layoutView) <
-              this->viewPresentRects.size()) {
-        layout = &this->viewPresentRects[
-            static_cast<std::size_t>(layer.layoutView)];
+      if (layer.layoutView >= 0 && static_cast<std::size_t>(layer.layoutView) <
+                                       this->viewPresentRects.size()) {
+        layout =
+            &this->viewPresentRects[static_cast<std::size_t>(layer.layoutView)];
       }
 
       const PixelRect destination =
-          layout != nullptr
-              ? getPresentRect(layer.viewport, *layout)
-              : getPresentRect(layer.viewport, outputRect);
+          layout != nullptr ? getPresentRect(layer.viewport, *layout)
+                            : getPresentRect(layer.viewport, outputRect);
       if (destination.width <= 0.0f || destination.height <= 0.0f)
         continue;
 
@@ -123,15 +112,15 @@ public:
           layer.view, destination, layer.viewport.pixelSnap);
       this->renderer2D->recordDisplayList(
           commandList, context.getDescriptorSets(), *this->resourceManager,
-          layer.displayList,
-          renderContext, out.width, out.height, this->frameSlot);
+          layer.displayList, renderContext, out.width, out.height,
+          this->frameSlot);
     }
 
     commandList.endRenderPass();
   }
 };
 
-}
+} // namespace
 
 bool DefaultRenderPipeline::create(RenderPipelineInit &) { return true; }
 
@@ -141,14 +130,13 @@ void DefaultRenderPipeline::renderFrame(RenderPipelineContext &context) {
   const RenderFramePacket &frame = context.frame;
   RenderGraph &graph = context.graph;
 
-  const PixelRect outputRect{
-      0.0f, 0.0f, static_cast<float>(context.outputWidth),
-      static_cast<float>(context.outputHeight)};
+  const PixelRect outputRect{0.0f, 0.0f,
+                             static_cast<float>(context.outputWidth),
+                             static_cast<float>(context.outputHeight)};
 
   std::vector<PixelRect> viewPresentRects(frame.views.size());
   for (std::size_t i = 0; i < frame.views.size(); ++i) {
-    viewPresentRects[i] =
-        getPresentRect(frame.views[i].viewport, outputRect);
+    viewPresentRects[i] = getPresentRect(frame.views[i].viewport, outputRect);
   }
 
   std::vector<PresentLayer> presentLayers;
@@ -163,16 +151,14 @@ void DefaultRenderPipeline::renderFrame(RenderPipelineContext &context) {
     const WorldPacket &world =
         frame.worlds[static_cast<std::size_t>(view.worldIndex)];
 
-    for (std::size_t groupIndex = 0;
-         groupIndex < view.groups.size(); ++groupIndex) {
+    for (std::size_t groupIndex = 0; groupIndex < view.groups.size();
+         ++groupIndex) {
       const RenderGroupPacket &group = view.groups[groupIndex];
-      const ViewRaster raster =
-          resolveViewRaster(view, group, &destination);
+      const ViewRaster raster = resolveViewRaster(view, group, &destination);
       if (raster.targetWidth <= 0 || raster.targetHeight <= 0)
         continue;
 
-      ViewRenderer *renderer =
-          context.viewRenderers.find(group.renderer);
+      ViewRenderer *renderer = context.viewRenderers.find(group.renderer);
       if (renderer == nullptr)
         renderer = context.viewRenderers.getDefault();
       if (renderer == nullptr) {
@@ -216,13 +202,11 @@ void DefaultRenderPipeline::renderFrame(RenderPipelineContext &context) {
     }
   }
 
-  graph.addPass(
-      "Output",
-      std::make_unique<OutputRenderPass>(
-          context.output, std::move(presentLayers),
-          std::move(viewPresentRects), context.renderer2D,
-          context.resourceManager, context.frameSlot, context.outputWidth,
-          context.outputHeight));
+  graph.addPass("Output", std::make_unique<OutputRenderPass>(
+                              context.output, std::move(presentLayers),
+                              std::move(viewPresentRects), context.renderer2D,
+                              context.resourceManager, context.frameSlot,
+                              context.outputWidth, context.outputHeight));
 }
 
-}
+} // namespace aengine::render

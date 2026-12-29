@@ -34,6 +34,7 @@ struct GpuMesh {
 struct GpuMaterial {
   Shader shader;
   rhi::PipelineHandle pipeline;
+  std::unordered_map<std::uint32_t, rhi::PipelineHandle> pipelines;
   rhi::BufferHandle uniformBuffer;
   rhi::SamplerHandle sampler;
   TextureResourceId baseColorTexture;

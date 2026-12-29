@@ -71,19 +71,23 @@ private:
 
   struct CustomMaterialPipeline {
     Shader shader;
-    rhi::PipelineHandle alphaPipeline;
-    rhi::PipelineHandle additivePipeline;
+    std::unordered_map<std::uint32_t, rhi::PipelineHandle> alphaPipelines;
+    std::unordered_map<std::uint32_t, rhi::PipelineHandle> additivePipelines;
     bool valid = false;
+  };
+
+  struct BuiltinPipelines {
+    rhi::PipelineHandle alpha;
+    rhi::PipelineHandle premultiplied;
+    rhi::PipelineHandle additive;
+    rhi::PipelineHandle silhouette;
   };
 
   static constexpr std::size_t MAX_VERTICES = 16384;
   static constexpr std::size_t MAX_INDICES = 24576;
 
   rhi::RenderDevice *device = nullptr;
-  rhi::PipelineHandle alphaPipeline;
-  rhi::PipelineHandle premultipliedPipeline;
-  rhi::PipelineHandle additivePipeline;
-  rhi::PipelineHandle silhouettePipeline;
+  std::unordered_map<std::uint32_t, BuiltinPipelines> builtinPipelines;
   std::array<rhi::BufferHandle, MAX_FRAMES_IN_FLIGHT> vertexBuffers{};
   std::array<rhi::BufferHandle, MAX_FRAMES_IN_FLIGHT> indexBuffers{};
   rhi::TextureHandle whiteTexture;
@@ -105,19 +109,18 @@ private:
 
   CustomPipelineBinding getCustomMaterialPipeline(
       const std::string &vertexPath, const std::string &fragmentPath,
-      BlendMode blendMode);
+      BlendMode blendMode, std::uint32_t targetSamples);
 
   void resetBatchState();
   void flushBatchChunk(rhi::CommandList &commandList,
                        DescriptorSetArena &descriptorSets,
                        rhi::BufferHandle vertexBuffer,
                        rhi::BufferHandle indexBuffer, BlendMode blendMode,
-                       int targetWidth, int targetHeight);
+                       int targetWidth, int targetHeight,
+                       std::uint32_t targetSamples);
 
 public:
-  bool create(rhi::RenderDevice &device, const std::string &vertexPath,
-              const std::string &fragmentPath,
-              const std::string &silhouetteFragmentPath);
+  bool create(rhi::RenderDevice &device);
 
   void destroy();
 
@@ -126,7 +129,8 @@ public:
                          const RenderResourceManager &resources,
                          const CanvasDisplayList &list,
                          const CanvasRenderContext &context, int targetWidth,
-                         int targetHeight, std::uint32_t frameSlot);
+                         int targetHeight, std::uint32_t frameSlot,
+                         std::uint32_t targetSamples = 1);
 
   void recordTargetRegion(rhi::CommandList &commandList,
                           DescriptorSetArena &descriptorSets,

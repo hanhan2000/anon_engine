@@ -33,8 +33,7 @@ Mat4 toNormalMatrix4(const Mat3 &normal) {
 
 } // namespace
 
-bool Renderer3D::create(rhi::RenderDevice &device,
-                        const std::string &assetRoot) {
+bool Renderer3D::create(rhi::RenderDevice &device) {
   this->destroy();
   this->device = &device;
 
@@ -49,9 +48,8 @@ bool Renderer3D::create(rhi::RenderDevice &device,
       .offset = 0,
       .size = 128,
   };
-  if (!this->shadowShader.load(device, assetRoot + "/shaders/3d/shadow.vert",
-                               assetRoot + "/shaders/3d/shadow.frag",
-                               shadowLayout)) {
+  if (!this->shadowShader.load(device, BuiltinShader::ShadowVertex,
+                               BuiltinShader::ShadowFragment, shadowLayout)) {
     this->destroy();
     return false;
   }
@@ -322,7 +320,7 @@ void Renderer3D::recordForwardPass(
     const FrameData &frame,
     const RenderTargetRef &target, const RenderTargetRef *shadowTarget,
     const RenderResourceManager &resources) const {
-  if (!target.handle || !target.colorTexture)
+  if (!target.handle)
     return;
 
   rhi::RenderPassDesc passDesc;
@@ -374,7 +372,11 @@ void Renderer3D::recordForwardPass(
     if (currentMaterial == &material)
       return true;
 
-    commandList.bindPipeline(material.pipeline);
+    rhi::PipelineHandle pipeline = material.pipeline;
+    const auto variant = material.pipelines.find(target.sampleCount);
+    if (variant != material.pipelines.end())
+      pipeline = variant->second;
+    commandList.bindPipeline(pipeline);
 
     rhi::DescriptorSetDesc frameSetDesc;
     frameSetDesc.layout = material.shader.getDescriptorSetLayout(0);

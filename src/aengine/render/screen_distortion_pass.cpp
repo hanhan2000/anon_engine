@@ -30,8 +30,8 @@ bool ScreenDistortionPass::create(rhi::RenderDevice &device,
       .size = 128,
   };
   if (!this->displacementShader.load(
-          device, assetRoot + "/shaders/component.vert",
-          assetRoot + "/shaders/component.frag", displacementLayout)) {
+          device, BuiltinShader::ComponentVertex,
+          BuiltinShader::ComponentFragment, displacementLayout)) {
     this->destroy();
     return false;
   }
@@ -45,7 +45,7 @@ bool ScreenDistortionPass::create(rhi::RenderDevice &device,
                         rhi::ShaderStageMask::Fragment),
   }});
   if (!this->distortShader.loadFullscreen(
-          device, assetRoot + "/shaders/post/distort.frag", distortLayout)) {
+          device, BuiltinShader::DistortFragment, distortLayout)) {
     this->destroy();
     return false;
   }

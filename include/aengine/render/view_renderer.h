@@ -20,6 +20,7 @@ class RenderDevice;
 
 namespace aengine::render {
 
+class AntiAliasingRegistry;
 class FullscreenEffectRunner;
 class Renderer2D;
 class Renderer3D;
@@ -54,6 +55,7 @@ struct RenderViewContext {
 struct ViewRendererInit {
   rhi::RenderDevice &device;
   const std::string &assetRoot;
+  AntiAliasingRegistry &antiAliasing;
 };
 
 class ViewRenderer {

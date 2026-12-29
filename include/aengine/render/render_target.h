@@ -22,6 +22,7 @@ struct RenderTargetConfig {
   bool depth = false;
   bool depthSampled = false;
   bool linear = false;
+  std::uint32_t samples = 1;
 
   bool operator==(const RenderTargetConfig &) const = default;
 };
@@ -33,6 +34,7 @@ struct RenderTargetRef {
   rhi::SamplerHandle sampler;
   int width = 0;
   int height = 0;
+  std::uint32_t sampleCount = 1;
 };
 
 class RenderTarget {
@@ -45,6 +47,7 @@ private:
 
   int width = 0;
   int height = 0;
+  std::uint32_t sampleCount = 1;
 
 public:
   RenderTarget() = default;
@@ -67,6 +70,7 @@ public:
 
   int getWidth() const { return this->width; }
   int getHeight() const { return this->height; }
+  std::uint32_t getSampleCount() const { return this->sampleCount; }
 
   RenderTargetRef getRef() const {
     return RenderTargetRef{
@@ -76,6 +80,7 @@ public:
         .sampler = this->sampler,
         .width = this->width,
         .height = this->height,
+        .sampleCount = this->sampleCount,
     };
   }
 };

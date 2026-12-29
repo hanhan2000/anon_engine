@@ -1,5 +1,6 @@
 #pragma once
 
+#include "aengine/render/anti_aliasing_registry.h"
 #include "aengine/render/descriptor_set_arena.h"
 #include "aengine/render/fullscreen_effect_runner.h"
 #include "aengine/render/render_graph.h"
@@ -30,6 +31,7 @@ private:
   Renderer2D renderer2D;
   Renderer3D renderer3D;
   FullscreenEffectRunner fullscreenEffects;
+  AntiAliasingRegistry antiAliasing;
   ViewRendererRegistry viewRenderers;
   std::array<DescriptorSetArena, MAX_FRAMES_IN_FLIGHT> descriptorSets{};
   RenderGraph graph;
@@ -42,6 +44,10 @@ public:
   bool create(rhi::RenderDevice &device, const std::string &assetRoot);
   void destroy();
 
+  // 在渲染线程注册抗锯齿方法；内置方法在 create 时预先注册。
+  void registerAntiAliasingMethod(std::string name,
+                                  AntiAliasingMethodDesc desc,
+                                  AntiAliasingMethodFactory factory);
   void registerViewRenderer(ViewRendererId id, const std::string &name,
                             ViewRendererFactory factory);
   void registerRenderPipeline(RenderPipelineId id, const std::string &name,

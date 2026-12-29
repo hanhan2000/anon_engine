@@ -34,6 +34,7 @@ struct RenderDeviceCaps {
   std::uint32_t maxUniformBufferBindings = 0;
   std::uint32_t maxTextureUnits = 0;
   std::uint32_t maxTextureSize = 0;
+  std::uint32_t maxSamples = 1;
 };
 
 class RenderDevice {

@@ -104,6 +104,7 @@ struct OpenGLRenderTarget {
   bool valid = false;
   bool backBuffer = false;
   GLuint fbo = 0;
+  GLuint colorRenderbuffer = 0;
   GLuint depthRenderbuffer = 0;
   TextureHandle colorTexture;
   TextureHandle depthTexture;
@@ -111,6 +112,7 @@ struct OpenGLRenderTarget {
   int height = 0;
   bool hasColor = true;
   bool hasDepth = false;
+  std::uint32_t sampleCount = 1;
 };
 
 struct OpenGLSwapChain {

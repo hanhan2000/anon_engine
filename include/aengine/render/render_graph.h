@@ -40,6 +40,7 @@ public:
     bool depth = false;
     bool depthSampled = false;
     bool linear = true;
+    std::uint32_t samples = 1;
   };
 
   class PassBuilder {

@@ -8,8 +8,7 @@
 
 namespace aengine::render {
 
-bool BlurPass::create(rhi::RenderDevice &device,
-                      const std::string &assetRoot) {
+bool BlurPass::create(rhi::RenderDevice &device) {
   this->destroy();
   this->device = &device;
 
@@ -24,8 +23,8 @@ bool BlurPass::create(rhi::RenderDevice &device,
       .offset = 0,
       .size = 128,
   };
-  if (!this->shader.loadFullscreen(
-          device, assetRoot + "/shaders/post/blur.frag", layout)) {
+  if (!this->shader.loadFullscreen(device, BuiltinShader::BlurFragment,
+                                   layout)) {
     this->destroy();
     return false;
   }
@@ -65,7 +64,7 @@ bool BlurPass::create(rhi::RenderDevice &device,
 }
 
 bool BlurPass::create(RenderFeatureInit &init) {
-  return this->create(init.device, init.assetRoot);
+  return this->create(init.device);
 }
 
 void BlurPass::destroy() {

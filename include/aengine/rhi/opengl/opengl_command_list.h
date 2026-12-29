@@ -77,12 +77,18 @@ public:
     std::vector<std::uint8_t> data;
   };
 
+  struct ResolveRenderTargetCommand {
+    RenderTargetHandle source;
+    RenderTargetHandle destination;
+  };
+
   using Command =
       std::variant<BeginRenderPassCommand, EndRenderPassCommand,
                    SetViewportCommand, ScissorCommand, BindPipelineCommand,
                    BindVertexBufferCommand, BindIndexBufferCommand,
                    BindDescriptorSetCommand, PushConstantsCommand, DrawCommand,
-                   DrawIndexedCommand, UpdateBufferCommand>;
+                   DrawIndexedCommand, UpdateBufferCommand,
+                   ResolveRenderTargetCommand>;
 
 private:
   OpenGLDevice &device;
@@ -132,6 +138,9 @@ public:
 
   void transitionTexture(TextureHandle texture, ResourceState before,
                          ResourceState after) override;
+
+  void resolveRenderTarget(RenderTargetHandle source,
+                           RenderTargetHandle destination) override;
 };
 
 } // namespace aengine::rhi::opengl

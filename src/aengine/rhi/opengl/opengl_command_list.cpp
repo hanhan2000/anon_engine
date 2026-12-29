@@ -171,6 +171,14 @@ void OpenGLCommandList::updateBuffer(BufferHandle buffer, std::uint64_t offset,
 void OpenGLCommandList::transitionTexture(TextureHandle, ResourceState,
                                           ResourceState) {}
 
+void OpenGLCommandList::resolveRenderTarget(RenderTargetHandle source,
+                                            RenderTargetHandle destination) {
+  if (!this->recording || !source || !destination || source == destination)
+    return;
+  this->commands.push_back(
+      ResolveRenderTargetCommand{source, destination});
+}
+
 void OpenGLCommandList::replay() {
   if (this->commands.empty())
     return;
@@ -548,6 +556,40 @@ void OpenGLCommandList::replay() {
             glBindBuffer(buffer->target, 0);
             if (buffer->target == GL_ELEMENT_ARRAY_BUFFER)
               glBindVertexArray(static_cast<GLuint>(previousVao));
+            return;
+          }
+
+          if constexpr (std::is_same_v<T, ResolveRenderTargetCommand>) {
+            OpenGLRenderTarget *source =
+                this->device.findRenderTarget(cmd.source);
+            OpenGLRenderTarget *destination =
+                this->device.findRenderTarget(cmd.destination);
+            if (source == nullptr || destination == nullptr ||
+                source->sampleCount <= 1 || destination->sampleCount != 1)
+              return;
+
+            glDisable(GL_SCISSOR_TEST);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, source->fbo);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, destination->fbo);
+            if (source->hasColor && destination->hasColor) {
+              glBlitFramebuffer(
+                  0, 0, source->width, source->height, 0, 0,
+                  destination->width, destination->height, GL_COLOR_BUFFER_BIT,
+                  GL_NEAREST);
+            }
+            if (source->hasDepth && destination->hasDepth) {
+              glBlitFramebuffer(
+                  0, 0, source->width, source->height, 0, 0,
+                  destination->width, destination->height, GL_DEPTH_BUFFER_BIT,
+                  GL_NEAREST);
+            }
+
+            const GLuint restore =
+                currentTarget != nullptr ? currentTarget->fbo : 0;
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, restore);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, restore);
+            if (currentTarget == nullptr)
+              glBindFramebuffer(GL_FRAMEBUFFER, 0);
             return;
           }
         },

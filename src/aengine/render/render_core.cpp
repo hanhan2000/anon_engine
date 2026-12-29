@@ -166,6 +166,13 @@ void RenderCore::applyResourceCommand(RenderCommand &command) {
         std::move(registration->factory));
     return;
   }
+  if (auto *registration =
+          std::get_if<RegisterAntiAliasingMethodCommand>(&command)) {
+    this->frameRenderer.registerAntiAliasingMethod(
+        std::move(registration->name), std::move(registration->desc),
+        std::move(registration->factory));
+    return;
+  }
   if (auto *set = std::get_if<SetRenderPipelineCommand>(&command)) {
     this->frameRenderer.setRenderPipeline(set->pipeline);
     return;

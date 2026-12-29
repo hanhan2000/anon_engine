@@ -6,8 +6,6 @@
 #include "aengine/render/shader.h"
 #include "aengine/rhi/types.h"
 
-#include <string>
-
 namespace aengine::rhi {
 class RenderDevice;
 class CommandList;
@@ -31,7 +29,7 @@ public:
   CompositePass(const CompositePass &) = delete;
   CompositePass &operator=(const CompositePass &) = delete;
 
-  bool create(rhi::RenderDevice &device, const std::string &assetRoot);
+  bool create(rhi::RenderDevice &device);
   void destroy();
 
   void record(rhi::CommandList &commandList,

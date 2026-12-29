@@ -1,5 +1,6 @@
 #pragma once
 
+#include "aengine/render/anti_aliasing_method.h"
 #include "aengine/render/render_frame.h"
 #include "aengine/render/render_pipeline.h"
 #include "aengine/render/render_config.h"
@@ -63,6 +64,10 @@ public:
                                       ViewRendererFactory factory);
   RenderPipelineId registerRenderPipeline(std::string name,
                                           RenderPipelineFactory factory);
+  // 注册抗锯齿方法；名字与 AntiAliasingConfig::method 对应。
+  void registerAntiAliasingMethod(std::string name,
+                                  AntiAliasingMethodDesc desc,
+                                  AntiAliasingMethodFactory factory);
   void setRenderPipeline(RenderPipelineId pipeline);
 
   // 返回时该帧已经完成呈现。

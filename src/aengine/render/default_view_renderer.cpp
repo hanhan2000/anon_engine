@@ -7,10 +7,8 @@
 #include "aengine/render/renderer2d.h"
 #include "aengine/render/renderer3d.h"
 #include "aengine/rhi/command_list.h"
-#include "aengine/rhi/device.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <memory>
 #include <utility>
@@ -19,8 +17,8 @@ namespace aengine::render {
 
 namespace {
 
-RenderGraph::TextureDesc colorTargetDesc(int width, int height,
-                                         bool linear) {
+RenderGraph::TextureDesc colorTargetDesc(int width, int height, bool linear,
+                                         std::uint32_t samples = 1) {
   return RenderGraph::TextureDesc{
       .width = width,
       .height = height,
@@ -29,6 +27,7 @@ RenderGraph::TextureDesc colorTargetDesc(int width, int height,
       .depth = false,
       .depthSampled = false,
       .linear = linear,
+      .samples = samples,
   };
 }
 
@@ -51,21 +50,17 @@ private:
   std::size_t groupIndex = 0;
 
 public:
-  ViewBackgroundPass(RenderGraph::TextureHandle target,
-                     std::size_t viewIndex, std::size_t groupIndex)
-      : target(target),
-        viewIndex(viewIndex),
-        groupIndex(groupIndex) {}
+  ViewBackgroundPass(RenderGraph::TextureHandle target, std::size_t viewIndex,
+                     std::size_t groupIndex)
+      : target(target), viewIndex(viewIndex), groupIndex(groupIndex) {}
 
   void declare(RenderGraph::PassBuilder &builder) override {
     builder.write(this->target, rhi::ResourceState::RenderTarget);
   }
 
   void execute(RenderPassContext &context) override {
-    const ViewPacket &view =
-        context.getFramePacket().views[this->viewIndex];
-    const RenderGroupPacket &group =
-        view.groups[this->groupIndex];
+    const ViewPacket &view = context.getFramePacket().views[this->viewIndex];
+    const RenderGroupPacket &group = view.groups[this->groupIndex];
     const math::Vec4 &background = group.presentation.background;
     const RenderTargetRef &target = context.getTarget(this->target);
     rhi::CommandList &commandList = context.getCommandList();
@@ -75,12 +70,33 @@ public:
     passDesc.colorLoad = rhi::LoadOp::Clear;
     passDesc.colorStore = rhi::StoreOp::Store;
     // 组目标按预乘 alpha 保存。
-    passDesc.colorClear = rhi::ClearColor{background.x * background.w,
-                                          background.y * background.w,
-                                          background.z * background.w,
-                                          background.w};
+    passDesc.colorClear = rhi::ClearColor{
+        background.x * background.w, background.y * background.w,
+        background.z * background.w, background.w};
     commandList.beginRenderPass(passDesc);
     commandList.endRenderPass();
+  }
+};
+
+class MSAAResolvePass final : public RenderPass {
+private:
+  RenderGraph::TextureHandle source;
+  RenderGraph::TextureHandle target;
+
+public:
+  MSAAResolvePass(RenderGraph::TextureHandle source,
+                  RenderGraph::TextureHandle target)
+      : source(source), target(target) {}
+
+  void declare(RenderGraph::PassBuilder &builder) override {
+    builder.read(this->source, rhi::ResourceState::CopySrc);
+    builder.write(this->target, rhi::ResourceState::CopyDst);
+  }
+
+  void execute(RenderPassContext &context) override {
+    context.getCommandList().resolveRenderTarget(
+        context.getTarget(this->source).handle,
+        context.getTarget(this->target).handle);
   }
 };
 
@@ -94,19 +110,16 @@ public:
   Shadow3DPass(Renderer3D &renderer3D,
                std::shared_ptr<Renderer3D::FrameData> frame,
                RenderGraph::TextureHandle target)
-      : renderer3D(&renderer3D),
-        frame(std::move(frame)),
-        target(target) {}
+      : renderer3D(&renderer3D), frame(std::move(frame)), target(target) {}
 
   void declare(RenderGraph::PassBuilder &builder) override {
     builder.write(this->target, rhi::ResourceState::DepthWrite);
   }
 
   void execute(RenderPassContext &context) override {
-    this->renderer3D->recordShadowPass(context.getCommandList(),
-                                       context.getDescriptorSets(),
-                                       *this->frame,
-                                       context.getTarget(this->target));
+    this->renderer3D->recordShadowPass(
+        context.getCommandList(), context.getDescriptorSets(), *this->frame,
+        context.getTarget(this->target));
   }
 };
 
@@ -124,11 +137,8 @@ public:
                 std::shared_ptr<Renderer3D::FrameData> frame,
                 RenderGraph::TextureHandle scene,
                 RenderGraph::TextureHandle shadow)
-      : renderer3D(&renderer3D),
-        resourceManager(&resourceManager),
-        frame(std::move(frame)),
-        scene(scene),
-        shadow(shadow) {}
+      : renderer3D(&renderer3D), resourceManager(&resourceManager),
+        frame(std::move(frame)), scene(scene), shadow(shadow) {}
 
   void declare(RenderGraph::PassBuilder &builder) override {
     builder.write(this->scene, rhi::ResourceState::RenderTarget);
@@ -155,9 +165,7 @@ private:
 public:
   BlurRenderPass(BlurPass &blurPass, RenderGraph::TextureHandle source,
                  RenderGraph::TextureHandle target, bool horizontal)
-      : blurPass(&blurPass),
-        source(source),
-        target(target),
+      : blurPass(&blurPass), source(source), target(target),
         horizontal(horizontal) {}
 
   void declare(RenderGraph::PassBuilder &builder) override {
@@ -169,8 +177,7 @@ public:
     this->blurPass->record(context.getCommandList(),
                            context.getDescriptorSets(),
                            context.getTarget(this->source),
-                           context.getTarget(this->target),
-                           this->horizontal);
+                           context.getTarget(this->target), this->horizontal);
   }
 };
 
@@ -188,16 +195,10 @@ public:
   Scene3DCompositePass(CompositePass &compositePass,
                        RenderGraph::TextureHandle target,
                        RenderGraph::TextureHandle scene,
-                       RenderGraph::TextureHandle glow,
-                       std::size_t viewIndex, std::size_t groupIndex,
-                       std::size_t layerIndex)
-      : compositePass(&compositePass),
-        target(target),
-        scene(scene),
-        glow(glow),
-        viewIndex(viewIndex),
-        groupIndex(groupIndex),
-        layerIndex(layerIndex) {}
+                       RenderGraph::TextureHandle glow, std::size_t viewIndex,
+                       std::size_t groupIndex, std::size_t layerIndex)
+      : compositePass(&compositePass), target(target), scene(scene), glow(glow),
+        viewIndex(viewIndex), groupIndex(groupIndex), layerIndex(layerIndex) {}
 
   void declare(RenderGraph::PassBuilder &builder) override {
     builder.read(this->scene, rhi::ResourceState::ShaderRead);
@@ -207,19 +208,16 @@ public:
   }
 
   void execute(RenderPassContext &context) override {
-    const ViewPacket &view =
-        context.getFramePacket().views[this->viewIndex];
-    const RenderGroupPacket &group =
-        view.groups[this->groupIndex];
+    const ViewPacket &view = context.getFramePacket().views[this->viewIndex];
+    const RenderGroupPacket &group = view.groups[this->groupIndex];
     const ViewLayerPacket &layer = group.layers[this->layerIndex];
     const math::Vec4 &background = group.presentation.background;
     const RenderTargetRef *glow =
         this->glow ? &context.getTarget(this->glow) : nullptr;
     this->compositePass->record(
         context.getCommandList(), context.getDescriptorSets(),
-        context.getTarget(this->target),
-        &context.getTarget(this->scene), nullptr, glow,
-        math::Vec3{background.x, background.y, background.z},
+        context.getTarget(this->target), &context.getTarget(this->scene),
+        nullptr, glow, math::Vec3{background.x, background.y, background.z},
         layer.postProcess);
   }
 };
@@ -238,28 +236,20 @@ private:
 public:
   Layer2DRenderPass(Renderer2D &renderer2D,
                     const RenderResourceManager &resourceManager,
-                    RenderGraph::TextureHandle target,
-                    std::size_t viewIndex, std::size_t groupIndex,
-                    std::size_t layerIndex, std::uint32_t frameSlot,
-                    const ViewRaster &raster)
-      : renderer2D(&renderer2D),
-        resourceManager(&resourceManager),
-        target(target),
-        viewIndex(viewIndex),
-        groupIndex(groupIndex),
-        layerIndex(layerIndex),
-        frameSlot(frameSlot),
-        raster(raster) {}
+                    RenderGraph::TextureHandle target, std::size_t viewIndex,
+                    std::size_t groupIndex, std::size_t layerIndex,
+                    std::uint32_t frameSlot, const ViewRaster &raster)
+      : renderer2D(&renderer2D), resourceManager(&resourceManager),
+        target(target), viewIndex(viewIndex), groupIndex(groupIndex),
+        layerIndex(layerIndex), frameSlot(frameSlot), raster(raster) {}
 
   void declare(RenderGraph::PassBuilder &builder) override {
     builder.write(this->target, rhi::ResourceState::RenderTarget);
   }
 
   void execute(RenderPassContext &context) override {
-    const ViewPacket &view =
-        context.getFramePacket().views[this->viewIndex];
-    const RenderGroupPacket &group =
-        view.groups[this->groupIndex];
+    const ViewPacket &view = context.getFramePacket().views[this->viewIndex];
+    const RenderGroupPacket &group = view.groups[this->groupIndex];
     const ViewLayerPacket &layer = group.layers[this->layerIndex];
     const RenderTargetRef &target = context.getTarget(this->target);
     rhi::CommandList &commandList = context.getCommandList();
@@ -271,19 +261,19 @@ public:
     passDesc.colorClear = rhi::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
     commandList.beginRenderPass(passDesc);
 
-    const PixelRect baseRect{
-        0.0f, 0.0f, static_cast<float>(this->raster.baseWidth),
-        static_cast<float>(this->raster.baseHeight)};
-    const PixelRect targetRect{
-        0.0f, 0.0f, static_cast<float>(this->raster.targetWidth),
-        static_cast<float>(this->raster.targetHeight)};
+    const PixelRect baseRect{0.0f, 0.0f,
+                             static_cast<float>(this->raster.baseWidth),
+                             static_cast<float>(this->raster.baseHeight)};
+    const PixelRect targetRect{0.0f, 0.0f,
+                               static_cast<float>(this->raster.targetWidth),
+                               static_cast<float>(this->raster.targetHeight)};
     CanvasRenderContext renderContext =
         makeCanvasRenderContext(this->raster.rasterView, baseRect, false);
     renderContext.clipRect = targetRect;
     this->renderer2D->recordDisplayList(
-        commandList, context.getDescriptorSets(),
-        *this->resourceManager, layer.canvas, renderContext,
-        this->raster.targetWidth, this->raster.targetHeight, this->frameSlot);
+        commandList, context.getDescriptorSets(), *this->resourceManager,
+        layer.canvas, renderContext, this->raster.targetWidth,
+        this->raster.targetHeight, this->frameSlot, target.sampleCount);
     commandList.endRenderPass();
   }
 };
@@ -299,30 +289,24 @@ private:
 
 public:
   DisplacementMapPass(ScreenDistortionPass &distortionPass,
-                      RenderGraph::TextureHandle target,
-                      std::size_t viewIndex, std::size_t groupIndex,
-                      std::size_t layerIndex, const ViewRaster &raster)
-      : distortionPass(&distortionPass),
-        target(target),
-        viewIndex(viewIndex),
-        groupIndex(groupIndex),
-        layerIndex(layerIndex),
-        raster(raster) {}
+                      RenderGraph::TextureHandle target, std::size_t viewIndex,
+                      std::size_t groupIndex, std::size_t layerIndex,
+                      const ViewRaster &raster)
+      : distortionPass(&distortionPass), target(target), viewIndex(viewIndex),
+        groupIndex(groupIndex), layerIndex(layerIndex), raster(raster) {}
 
   void declare(RenderGraph::PassBuilder &builder) override {
     builder.write(this->target, rhi::ResourceState::RenderTarget);
   }
 
   void execute(RenderPassContext &context) override {
-    const ViewPacket &view =
-        context.getFramePacket().views[this->viewIndex];
+    const ViewPacket &view = context.getFramePacket().views[this->viewIndex];
     const ViewLayerPacket &layer =
         view.groups[this->groupIndex].layers[this->layerIndex];
     this->distortionPass->recordDisplacement(
         context.getCommandList(), context.getDescriptorSets(),
-        context.getTarget(this->target),
-        this->raster.rasterView, this->raster.pixelSize,
-        layer.postProcess.distortionBursts);
+        context.getTarget(this->target), this->raster.rasterView,
+        this->raster.pixelSize, layer.postProcess.distortionBursts);
   }
 };
 
@@ -338,10 +322,8 @@ public:
                              RenderGraph::TextureHandle scene,
                              RenderGraph::TextureHandle displacement,
                              RenderGraph::TextureHandle target)
-      : distortionPass(&distortionPass),
-        scene(scene),
-        displacement(displacement),
-        target(target) {}
+      : distortionPass(&distortionPass), scene(scene),
+        displacement(displacement), target(target) {}
 
   void declare(RenderGraph::PassBuilder &builder) override {
     builder.read(this->scene, rhi::ResourceState::ShaderRead);
@@ -352,8 +334,8 @@ public:
   void execute(RenderPassContext &context) override {
     this->distortionPass->recordDistort(
         context.getCommandList(), context.getDescriptorSets(),
-        context.getTarget(this->scene),
-        context.getTarget(this->displacement), context.getTarget(this->target));
+        context.getTarget(this->scene), context.getTarget(this->displacement),
+        context.getTarget(this->target));
   }
 };
 
@@ -369,9 +351,7 @@ public:
                            RenderGraph::TextureHandle base,
                            RenderGraph::TextureHandle layer,
                            RenderGraph::TextureHandle target)
-      : compositePass(&compositePass),
-        base(base),
-        layer(layer),
+      : compositePass(&compositePass), base(base), layer(layer),
         target(target) {}
 
   void declare(RenderGraph::PassBuilder &builder) override {
@@ -381,15 +361,14 @@ public:
   }
 
   void execute(RenderPassContext &context) override {
-    this->compositePass->record(context.getCommandList(),
-                                context.getDescriptorSets(),
-                                context.getTarget(this->base),
-                                context.getTarget(this->layer),
-                                context.getTarget(this->target));
+    this->compositePass->record(
+        context.getCommandList(), context.getDescriptorSets(),
+        context.getTarget(this->base), context.getTarget(this->layer),
+        context.getTarget(this->target));
   }
 };
 
-}
+} // namespace
 
 DefaultViewRenderer::DefaultViewRenderer(ViewRendererDesc desc)
     : desc(std::move(desc)) {}
@@ -399,10 +378,12 @@ DefaultViewRenderer::~DefaultViewRenderer() { this->destroy(); }
 bool DefaultViewRenderer::create(ViewRendererInit &init) {
   this->destroy();
 
-  if (!this->compositePass.create(init.device, init.assetRoot) ||
-      !this->blurPass.create(init.device, init.assetRoot) ||
+  if (!this->compositePass.create(init.device) ||
+      !this->blurPass.create(init.device) ||
       !this->screenDistortionPass.create(init.device, init.assetRoot) ||
-      !this->layerCompositePass.create(init.device, init.assetRoot)) {
+      !this->layerCompositePass.create(init.device) ||
+      !this->antiAliasing.create(init.device, init.antiAliasing,
+                                 init.assetRoot)) {
     this->destroy();
     return false;
   }
@@ -442,16 +423,19 @@ void DefaultViewRenderer::destroy() {
   }
   this->features.clear();
 
+  this->antiAliasing.destroy();
   this->layerCompositePass.destroy();
   this->screenDistortionPass.destroy();
   this->blurPass.destroy();
   this->compositePass.destroy();
 }
 
-void DefaultViewRenderer::applyFeatures(
-    RenderFeatureStage stage, RenderViewContext &context,
-    const ViewLayerPacket *layer, std::size_t layerIndex,
-    RenderGraph::TextureHandle &color, const RenderResources &resources) {
+void DefaultViewRenderer::applyFeatures(RenderFeatureStage stage,
+                                        RenderViewContext &context,
+                                        const ViewLayerPacket *layer,
+                                        std::size_t layerIndex,
+                                        RenderGraph::TextureHandle &color,
+                                        const RenderResources &resources) {
   for (FeatureEntry &entry : this->features) {
     if (entry.stage != stage || entry.feature == nullptr)
       continue;
@@ -476,12 +460,45 @@ DefaultViewRenderer::renderView(RenderViewContext &context) {
   const int height = context.height;
   const bool linearOutput = context.linearOutput;
 
+  const AntiAliasingConfig antiAliasingConfig =
+      view.antiAliasing.value_or(AntiAliasingConfig{});
+  bool has3D = false;
+  for (const ViewLayerPacket &layer : group.layers) {
+    if (layer.scene3D) {
+      has3D = true;
+      break;
+    }
+  }
+  const AntiAliasingPlan aaPlan = this->antiAliasing.plan(
+      antiAliasingConfig, AntiAliasingContextInfo{.hasDepth = has3D});
+  const std::uint32_t samples = aaPlan.msaaSamples;
+  const auto resolveLayerTarget = [&](RenderGraph::TextureHandle source,
+                                      RenderTargetFormat format, bool depth,
+                                      bool linear) {
+    if (samples <= 1)
+      return source;
+
+    const RenderGraph::TextureHandle resolved =
+        graph.createTexture(RenderGraph::TextureDesc{
+            .width = width,
+            .height = height,
+            .format = format,
+            .color = true,
+            .depth = depth,
+            .depthSampled = false,
+            .linear = linear,
+            .samples = 1,
+        });
+    graph.addPass("MSAAResolve",
+                  std::make_unique<MSAAResolvePass>(source, resolved));
+    return resolved;
+  };
+
   RenderGraph::TextureHandle composed =
       graph.createTexture(colorTargetDesc(width, height, linearOutput));
-  graph.addPass(
-      "ViewBackground",
-      std::make_unique<ViewBackgroundPass>(
-          composed, context.viewIndex, context.groupIndex));
+  graph.addPass("ViewBackground",
+                std::make_unique<ViewBackgroundPass>(
+                    composed, context.viewIndex, context.groupIndex));
 
   std::shared_ptr<Renderer3D::FrameData> frame3D;
   bool frame3DPrepared = false;
@@ -501,8 +518,8 @@ DefaultViewRenderer::renderView(RenderViewContext &context) {
         frame3DPrepared = true;
       }
 
-      const RenderGraph::TextureHandle scene3D = graph.createTexture(
-          RenderGraph::TextureDesc{
+      const RenderGraph::TextureHandle scene3D =
+          graph.createTexture(RenderGraph::TextureDesc{
               .width = width,
               .height = height,
               .format = RenderTargetFormat::RGBA16F,
@@ -510,6 +527,7 @@ DefaultViewRenderer::renderView(RenderViewContext &context) {
               .depth = true,
               .depthSampled = false,
               .linear = true,
+              .samples = samples,
           });
 
       RenderGraph::TextureHandle shadowMap;
@@ -523,15 +541,32 @@ DefaultViewRenderer::renderView(RenderViewContext &context) {
             .depthSampled = true,
             .linear = false,
         });
-        graph.addPass("Shadow3D",
-                      std::make_unique<Shadow3DPass>(
-                          context.renderer3D, frame3D, shadowMap));
+        graph.addPass("Shadow3D", std::make_unique<Shadow3DPass>(
+                                      context.renderer3D, frame3D, shadowMap));
       }
 
       graph.addPass("Forward3D",
                     std::make_unique<Forward3DPass>(
                         context.renderer3D, context.resourceManager, frame3D,
                         scene3D, shadowMap));
+
+      RenderGraph::TextureHandle sceneColor =
+          resolveLayerTarget(scene3D, RenderTargetFormat::RGBA16F, true, true);
+      AntiAliasingApplyContext sceneApply{
+          .graph = graph,
+          .width = width,
+          .height = height,
+          .linearOutput = true,
+          .quality = aaPlan.quality,
+          .color = sceneColor,
+          .viewIndex = context.viewIndex,
+          .groupIndex = context.groupIndex,
+          .layerIndex = layerIndex,
+          .frameSlot = context.frameSlot,
+          .frameSerial = context.frameSerial,
+      };
+      sceneColor = this->antiAliasing.apply(AntiAliasingStage::SceneHdr, aaPlan,
+                                            sceneApply);
 
       RenderGraph::TextureHandle glow;
       if (layer.postProcess.glowEnabled &&
@@ -543,13 +578,13 @@ DefaultViewRenderer::renderView(RenderViewContext &context) {
         glow = graph.createTexture(hdrTargetDesc(blurWidth, blurHeight));
 
         graph.addPass("BlurH", std::make_unique<BlurRenderPass>(
-                                   this->blurPass, scene3D, blurA, true));
+                                   this->blurPass, sceneColor, blurA, true));
         graph.addPass("BlurV", std::make_unique<BlurRenderPass>(
                                    this->blurPass, blurA, glow, false));
       }
 
-      color = scene3D;
-      resources.scene = scene3D;
+      color = sceneColor;
+      resources.scene = sceneColor;
       resources.sceneHasDepth = true;
       resources.shadow = shadowMap;
       resources.glow = glow;
@@ -569,15 +604,17 @@ DefaultViewRenderer::renderView(RenderViewContext &context) {
       if (layer.canvas.empty())
         continue;
 
-      const RenderGraph::TextureHandle layerTarget =
-          graph.createTexture(colorTargetDesc(width, height, linearOutput));
+      const RenderGraph::TextureHandle layerTarget = graph.createTexture(
+          colorTargetDesc(width, height, linearOutput, samples));
       graph.addPass("Layer2D",
                     std::make_unique<Layer2DRenderPass>(
                         context.renderer2D, context.resourceManager,
                         layerTarget, context.viewIndex, context.groupIndex,
                         layerIndex, context.frameSlot, context.raster));
-      color = layerTarget;
-      resources.scene = layerTarget;
+      const RenderGraph::TextureHandle layerColor = resolveLayerTarget(
+          layerTarget, RenderTargetFormat::RGBA8, false, linearOutput);
+      color = layerColor;
+      resources.scene = layerColor;
 
       this->applyFeatures(RenderFeatureStage::AfterScene, context, &layer,
                           layerIndex, color, resources);
@@ -599,7 +636,7 @@ DefaultViewRenderer::renderView(RenderViewContext &context) {
               .depthSampled = false,
               .linear = false,
           });
-        graph.addPass("DisplacementMap",
+      graph.addPass("DisplacementMap",
                     std::make_unique<DisplacementMapPass>(
                         this->screenDistortionPass, displacement,
                         context.viewIndex, context.groupIndex, layerIndex,
@@ -607,10 +644,10 @@ DefaultViewRenderer::renderView(RenderViewContext &context) {
 
       const RenderGraph::TextureHandle distorted =
           graph.createTexture(colorTargetDesc(width, height, linearOutput));
-      graph.addPass("ScreenDistortion",
-                    std::make_unique<ScreenDistortionRenderPass>(
-                        this->screenDistortionPass, color, displacement,
-                        distorted));
+      graph.addPass(
+          "ScreenDistortion",
+          std::make_unique<ScreenDistortionRenderPass>(
+              this->screenDistortionPass, color, displacement, distorted));
       color = distorted;
       resources.layerColor = color;
     }
@@ -631,8 +668,8 @@ DefaultViewRenderer::renderView(RenderViewContext &context) {
   viewResources.viewColor = composed;
 
   RenderGraph::TextureHandle color = composed;
-  this->applyFeatures(RenderFeatureStage::AfterView, context, nullptr, 0,
-                      color, viewResources);
+  this->applyFeatures(RenderFeatureStage::AfterView, context, nullptr, 0, color,
+                      viewResources);
   viewResources.viewColor = color;
 
   if (!group.effects.empty()) {
@@ -641,9 +678,23 @@ DefaultViewRenderer::renderView(RenderViewContext &context) {
     viewResources.viewColor = color;
   }
 
-  this->applyFeatures(RenderFeatureStage::AfterViewEffects, context, nullptr,
-                      0, color, viewResources);
+  this->applyFeatures(RenderFeatureStage::AfterViewEffects, context, nullptr, 0,
+                      color, viewResources);
+  AntiAliasingApplyContext finalApply{
+      .graph = graph,
+      .width = width,
+      .height = height,
+      .linearOutput = linearOutput,
+      .quality = aaPlan.quality,
+      .color = color,
+      .viewIndex = context.viewIndex,
+      .groupIndex = context.groupIndex,
+      .frameSlot = context.frameSlot,
+      .frameSerial = context.frameSerial,
+  };
+  color = this->antiAliasing.apply(AntiAliasingStage::FinalImage, aaPlan,
+                                   finalApply);
   return color;
 }
 
-}
+} // namespace aengine::render

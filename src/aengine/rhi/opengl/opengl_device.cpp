@@ -40,6 +40,22 @@ GLint toGLWrap(WrapMode wrap) {
   return GL_CLAMP_TO_EDGE;
 }
 
+GLenum toGLInternalFormat(TextureFormat format) {
+  switch (format) {
+  case TextureFormat::RGBA8:
+    return GL_RGBA8;
+  case TextureFormat::RGBA16F:
+    return GL_RGBA16F;
+  case TextureFormat::Depth24:
+    return GL_DEPTH_COMPONENT24;
+  }
+  return GL_RGBA8;
+}
+
+bool isValidSampleCount(std::uint32_t samples) {
+  return samples == 1 || (samples != 0 && (samples & (samples - 1)) == 0);
+}
+
 GLuint compileStage(GLenum type, const std::string &source) {
   const GLuint shader = glCreateShader(type);
   const char *code = source.c_str();
@@ -240,6 +256,8 @@ bool OpenGLDevice::initialize(const DeviceDesc &desc) {
   glGetIntegerv(GL_MAX_UNIFORM_BUFFER_BINDINGS, &maxUboBindings);
   GLint maxTextureSize = 0;
   glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
+  GLint maxSamples = 0;
+  glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
   GLint uboAlignment = 0;
   glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &uboAlignment);
 
@@ -252,6 +270,8 @@ bool OpenGLDevice::initialize(const DeviceDesc &desc) {
       static_cast<std::uint32_t>(std::max(maxTextureUnits, 0));
   this->caps.maxTextureSize =
       static_cast<std::uint32_t>(std::max(maxTextureSize, 0));
+  this->caps.maxSamples =
+      static_cast<std::uint32_t>(std::max(maxSamples, 1));
 
   this->auxTextureUnit = maxTextureUnits > 0 ? maxTextureUnits - 1 : 0;
 
@@ -273,6 +293,8 @@ OpenGLDevice::~OpenGLDevice() {
       glDeleteProgram(shader.program);
   });
   this->renderTargets.forEach([](OpenGLRenderTarget &target) {
+    if (target.colorRenderbuffer != 0)
+      glDeleteRenderbuffers(1, &target.colorRenderbuffer);
     if (target.depthRenderbuffer != 0)
       glDeleteRenderbuffers(1, &target.depthRenderbuffer);
     if (target.fbo != 0)
@@ -669,8 +691,12 @@ PipelineHandle OpenGLDevice::createPipeline(const PipelineDesc &desc) {
   if (shader == nullptr || layout == nullptr || shader->reflection == nullptr)
     return {};
 
-  if (desc.target.sampleCount != 1) {
-    std::fprintf(stderr, "RHI: OpenGL 后端当前只支持单采样管线\n");
+  const std::uint32_t sampleCount =
+      desc.target.sampleCount == 0 ? 1 : desc.target.sampleCount;
+  if (!isValidSampleCount(sampleCount) ||
+      sampleCount > this->caps.maxSamples) {
+    std::fprintf(stderr, "RHI: 管线采样数无效或超过设备上限 %u\n",
+                 sampleCount);
     return {};
   }
 
@@ -784,8 +810,17 @@ RenderTargetHandle
 OpenGLDevice::createRenderTarget(const RenderTargetDesc &desc) {
   if (desc.width <= 0 || desc.height <= 0)
     return {};
-  if (desc.sampleCount != 1) {
-    std::fprintf(stderr, "RHI: OpenGL 后端当前只支持单采样渲染目标\n");
+
+  const std::uint32_t sampleCount =
+      desc.sampleCount == 0 ? 1 : desc.sampleCount;
+  if (!isValidSampleCount(sampleCount) ||
+      sampleCount > this->caps.maxSamples) {
+    std::fprintf(stderr, "RHI: 渲染目标采样数无效或超过设备上限 %u\n",
+                 sampleCount);
+    return {};
+  }
+  if (sampleCount > 1 && desc.depthSampled) {
+    std::fprintf(stderr, "RHI: MSAA 目标暂不支持采样深度纹理\n");
     return {};
   }
 
@@ -795,11 +830,14 @@ OpenGLDevice::createRenderTarget(const RenderTargetDesc &desc) {
   target.height = desc.height;
   target.hasColor = desc.hasColor;
   target.hasDepth = desc.hasDepth;
+  target.sampleCount = sampleCount;
 
   glGenFramebuffers(1, &target.fbo);
   glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
 
   auto fail = [&]() {
+    if (target.colorRenderbuffer != 0)
+      glDeleteRenderbuffers(1, &target.colorRenderbuffer);
     if (target.depthRenderbuffer != 0)
       glDeleteRenderbuffers(1, &target.depthRenderbuffer);
     if (target.fbo != 0)
@@ -813,25 +851,45 @@ OpenGLDevice::createRenderTarget(const RenderTargetDesc &desc) {
   };
 
   if (desc.hasColor) {
-    TextureDesc colorDesc;
-    colorDesc.width = desc.width;
-    colorDesc.height = desc.height;
-    colorDesc.format = desc.colorFormat;
-    colorDesc.usage = TextureUsage::Sampled | TextureUsage::RenderTarget;
-    target.colorTexture = this->createTexture(colorDesc, nullptr);
-    if (!target.colorTexture)
-      return fail();
+    if (sampleCount > 1) {
+      glGenRenderbuffers(1, &target.colorRenderbuffer);
+      glBindRenderbuffer(GL_RENDERBUFFER, target.colorRenderbuffer);
+      glRenderbufferStorageMultisample(
+          GL_RENDERBUFFER, static_cast<GLsizei>(sampleCount),
+          toGLInternalFormat(desc.colorFormat), desc.width, desc.height);
+      glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                GL_RENDERBUFFER, target.colorRenderbuffer);
+      glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    } else {
+      TextureDesc colorDesc;
+      colorDesc.width = desc.width;
+      colorDesc.height = desc.height;
+      colorDesc.format = desc.colorFormat;
+      colorDesc.usage = TextureUsage::Sampled | TextureUsage::RenderTarget;
+      target.colorTexture = this->createTexture(colorDesc, nullptr);
+      if (!target.colorTexture)
+        return fail();
 
-    const OpenGLTexture *color = this->findTexture(target.colorTexture);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           color->id, 0);
+      const OpenGLTexture *color = this->findTexture(target.colorTexture);
+      glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                             GL_TEXTURE_2D, color->id, 0);
+    }
   } else {
     glDrawBuffer(GL_NONE);
     glReadBuffer(GL_NONE);
   }
 
   if (desc.hasDepth) {
-    if (desc.depthSampled) {
+    if (sampleCount > 1) {
+      glGenRenderbuffers(1, &target.depthRenderbuffer);
+      glBindRenderbuffer(GL_RENDERBUFFER, target.depthRenderbuffer);
+      glRenderbufferStorageMultisample(
+          GL_RENDERBUFFER, static_cast<GLsizei>(sampleCount),
+          toGLInternalFormat(desc.depthFormat), desc.width, desc.height);
+      glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                                GL_RENDERBUFFER, target.depthRenderbuffer);
+      glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    } else if (desc.depthSampled) {
       TextureDesc depthDesc;
       depthDesc.width = desc.width;
       depthDesc.height = desc.height;
@@ -873,6 +931,8 @@ void OpenGLDevice::destroyRenderTarget(RenderTargetHandle handle) {
     return;
 
   if (!target->backBuffer) {
+    if (target->colorRenderbuffer != 0)
+      glDeleteRenderbuffers(1, &target->colorRenderbuffer);
     if (target->depthRenderbuffer != 0)
       glDeleteRenderbuffers(1, &target->depthRenderbuffer);
     if (target->fbo != 0)
