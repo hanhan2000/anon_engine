@@ -1,1 +1,0 @@
-. "/run/media/hanhan/文件/IdeaProjects/anon_engine/build/Release/generators/conanrunenv-release-x86_64.sh"
