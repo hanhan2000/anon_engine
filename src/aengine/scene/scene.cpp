@@ -1,0 +1,202 @@
+#include "aengine/scene/scene.h"
+
+#include "aengine/render/canvas_extractor.h"
+#include "aengine/render/material.h"
+#include "aengine/render/mesh.h"
+#include "aengine/render/mesh_instance.h"
+#include "aengine/render/view_raster.h"
+#include "aengine/scene/scene_manager.h"
+
+#include <utility>
+
+namespace aengine::scene {
+
+using namespace aengine::render;
+
+Scene::Scene(render::ViewportConfig uiViewport, int uiLayoutView) {
+  this->uiLayer.setViewport(uiViewport);
+  this->uiLayer.setLayoutView(uiLayoutView);
+  this->addRenderLayer();
+}
+
+Scene::~Scene() { this->taskRunner.clear(); }
+
+ProcessMode Scene::resolveProcessMode(ProcessMode mode) const {
+  return aengine::scene::resolveProcessMode(mode, this->processMode);
+}
+
+void Scene::updateFixed(double fixedDt) {
+  const ProcessMode mode = this->resolveProcessMode(this->processMode);
+  if (!allowsProcess(mode, false))
+    return;
+
+  this->onFixedUpdate(fixedDt);
+  this->physicsSpace.step(static_cast<float>(fixedDt));
+  this->onPostFixedUpdate(fixedDt);
+  this->taskRunner.updateFixed(static_cast<float>(fixedDt));
+}
+
+void Scene::updateFrame(const core::FrameInfo &frame) {
+  const bool paused =
+      this->context != nullptr &&
+      this->context->getSceneManager().isPaused();
+  const ProcessMode mode = this->resolveProcessMode(this->processMode);
+
+  if (allowsProcess(mode, paused))
+    this->onUpdate(frame);
+
+  if (this->layers != nullptr)
+    this->layers->update(frame.realDelta, paused, mode);
+
+  if (allowsProcess(mode, paused))
+    this->taskRunner.updateFrame(frame.realDelta);
+}
+
+void Scene::buildFrame(const core::FrameInfo &frame,
+                       RenderFramePacket &packet) {
+  if (this->layers != nullptr)
+    this->layers->commit();
+
+  this->present(frame);
+
+  if (this->layers != nullptr)
+    this->layers->commit();
+
+  for (WorldView &view : this->views)
+    view.cameraEffects.update(frame);
+
+  this->extractFrame(packet);
+}
+
+void Scene::extractFrame(RenderFramePacket &packet) const {
+  WorldPacket world;
+  world.lighting = this->renderWorld.getLighting();
+
+  for (const MeshInstance *instance : this->renderWorld.getMeshInstances()) {
+    if (instance == nullptr || !instance->isVisible())
+      continue;
+
+    const Mesh *mesh = instance->getMesh();
+    const Material *material = instance->getMaterial();
+    if (mesh == nullptr || material == nullptr)
+      continue;
+
+    world.meshes.push_back(MeshDrawPacket{
+        .mesh = mesh->getRenderResourceId(),
+        .material = material->getRenderResourceId(),
+        .model = instance->getTransform().getModelMatrix(),
+        .castShadow = instance->castsShadow(),
+    });
+  }
+
+  const int worldIndex = static_cast<int>(packet.worlds.size());
+  packet.worlds.push_back(std::move(world));
+
+  for (const WorldView &view : this->views) {
+    if (view.world != &this->renderWorld)
+      continue;
+
+    View2D renderView = view.view2D;
+    ViewZoom renderZoom = view.zoom;
+    view.cameraEffects.apply(renderView, renderZoom);
+
+    ViewPacket viewPacket;
+    viewPacket.worldIndex = worldIndex;
+    viewPacket.viewport = view.viewport;
+    viewPacket.view2D = renderView;
+    viewPacket.view3D = view.view3D;
+    viewPacket.zoom = renderZoom;
+    viewPacket.data = view.data;
+
+    for (const RenderGroup &group : view.groups) {
+      RenderGroupPacket groupPacket;
+      groupPacket.presentation = group.presentation;
+      groupPacket.renderer = group.renderer;
+      groupPacket.effects = group.effects;
+      groupPacket.data = group.data;
+
+      const ViewRaster raster =
+          resolveViewRaster(view, group, renderView);
+
+      for (const ViewLayer &layer : group.layers) {
+        ViewLayerPacket layerPacket;
+        layerPacket.postProcess = layer.postProcess;
+        layerPacket.data = layer.data;
+
+        if (layer.source == ViewLayerSource::Scene3D) {
+          layerPacket.scene3D = true;
+          groupPacket.layers.push_back(std::move(layerPacket));
+          continue;
+        }
+
+        if (layer.renderLayer < 0 ||
+            static_cast<std::size_t>(layer.renderLayer) >=
+                this->renderLayers.size())
+          continue;
+
+        const RenderLayer &renderLayer =
+            *this->renderLayers[static_cast<std::size_t>(layer.renderLayer)];
+        if (!renderLayer.isVisible())
+          continue;
+
+        extractCanvasSpace(renderLayer.getCanvasSpace(),
+                           raster.extractionView,
+                           group.presentation.pixelSnap, layerPacket.canvas);
+        groupPacket.layers.push_back(std::move(layerPacket));
+      }
+
+      viewPacket.groups.push_back(std::move(groupPacket));
+    }
+
+    packet.views.push_back(std::move(viewPacket));
+  }
+
+  CanvasLayerPacket ui;
+  ui.layoutView = this->uiLayer.getLayoutView();
+  ui.view = this->uiLayer.getView();
+  ui.viewport = this->uiLayer.getViewport();
+  ui.visible = this->uiLayer.isVisible();
+  extractCanvasSpace(this->uiLayer.getCanvasSpace(), ui.view,
+                     ui.viewport.pixelSnap, ui.displayList);
+  packet.layers.push_back(std::move(ui));
+}
+
+int Scene::addRenderLayer() {
+  this->renderLayers.push_back(std::make_unique<RenderLayer>());
+  return static_cast<int>(this->renderLayers.size()) - 1;
+}
+
+RenderLayer &Scene::getRenderLayer(int index) {
+  return *this->renderLayers.at(static_cast<std::size_t>(index));
+}
+
+const RenderLayer &Scene::getRenderLayer(int index) const {
+  return *this->renderLayers.at(static_cast<std::size_t>(index));
+}
+
+void Scene::setDefaultRenderLayer(int index) {
+  if (index < 0 || static_cast<std::size_t>(index) >= this->renderLayers.size())
+    return;
+
+  this->defaultRenderLayer = index;
+}
+
+CanvasSpace &Scene::getCanvasSpace() {
+  if (this->renderLayers.empty())
+    this->addRenderLayer();
+
+  return this->getRenderLayer(this->defaultRenderLayer).getCanvasSpace();
+}
+
+const CanvasSpace &Scene::getCanvasSpace() const {
+  return this->getRenderLayer(this->defaultRenderLayer).getCanvasSpace();
+}
+
+SceneLayerStack &Scene::getLayers() {
+  if (this->layers == nullptr)
+    this->layers = std::make_unique<SceneLayerStack>(*this, *this->context);
+
+  return *this->layers;
+}
+
+} // namespace aengine::scene
