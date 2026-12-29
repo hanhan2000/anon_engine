@@ -1,0 +1,31 @@
+# 构建目录（CMake / Conan 生成）
+build/
+out/
+cmake-build-*/
+
+# Conan 生成，内容依赖本机 build 目录
+CMakeUserPresets.json
+
+# clangd 索引缓存
+.cache/
+
+# 编译数据库
+compile_commands.json
+
+# 编译产物
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+
+# IDE / 编辑器
+.idea/
+.vscode/
+*.user
+*.swp
+
+# 系统文件
+.DS_Store
+Thumbs.db
